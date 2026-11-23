@@ -1,0 +1,34 @@
+name: PR Context Drift Guard
+description: Proposes the doc, comment and agent-context edits a pull request makes necessary, and flags document-hierarchy conflicts.
+author: citakilkay
+inputs:
+  mode:
+    description: "auto (chosen from the event), analyze or apply"
+    default: auto
+  provider:
+    description: "Model provider: anthropic, openai, gemini, deepseek or openai-compatible"
+    default: anthropic
+  api-key:
+    description: The provider's API key, from a repository secret. Needed in analyze mode.
+    required: false
+  model:
+    description: Optional model for every step; each built-in provider has a default. Required for openai-compatible.
+    required: false
+  base-url:
+    description: The server's base URL, for openai-compatible only.
+    required: false
+  github-token:
+    description: Token for comments, reviews and reading files.
+    default: ${{ github.token }}
+  push-token:
+    description: Optional personal access token or app token used only to commit accepted edits, so that other workflows run on that commit.
+    required: false
+  config-path:
+    description: Path of the config file.
+    default: .github/drift-guard.yml
+runs:
+  using: node24
+  main: dist/index.js
+branding:
+  icon: book-open
+  color: blue
