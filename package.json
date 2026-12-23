@@ -22,7 +22,7 @@
     "typecheck": "tsc -p .",
     "eval": "node src/eval/cli.ts",
     "build": "node scripts/build.mjs",
-    "smoke": "node scripts/smoke.mjs"
+    "smoke:dist": "node scripts/smoke.mjs"
   },
   "dependencies": {
     "@actions/core": "^3.0.1",

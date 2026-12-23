@@ -20,4 +20,4 @@ jobs:
       - run: npm run build
       - name: dist/ is up to date
         run: git diff --exit-code -- dist/
-      - run: npm run smoke
+      - run: npm run smoke:dist
