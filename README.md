@@ -24,12 +24,14 @@ on:
   issue_comment:
     types: [edited]
 
+# Per pull request, a newer push replaces a waiting one and a newer tick a waiting tick. Other comment edits stay out of their way.
 concurrency:
-  group: drift-guard-${{ github.event.pull_request.number || github.event.issue.number }}
+  group: drift-guard-${{ github.event_name }}-${{ github.event.pull_request.number || contains(github.event.comment.body, '<!-- drift-guard:sticky -->') && github.event.issue.number || github.run_id }}
 
 jobs:
   analyze:
     if: github.event_name == 'pull_request'
+    concurrency: drift-guard-${{ github.event.pull_request.number }} # the two jobs take turns
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -49,6 +51,7 @@ jobs:
       github.event_name == 'issue_comment' &&
       github.event.issue.pull_request &&
       contains(github.event.comment.body, '<!-- drift-guard:sticky -->')
+    concurrency: drift-guard-${{ github.event.issue.number }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -61,6 +64,8 @@ jobs:
 ```
 
 > **Note:** Checkbox `Accept` / `Apply` triggers run on `issue_comment` events, which GitHub executes from your **default branch**. Merge the workflow file to `main` first for checkbox commits to activate.
+
+> **No comment on a pull request?** The bot comments when it finds something, or when it could not check the PR at all (a rejected key, no credit, a provider outage). Otherwise it stays quiet, and the workflow run's summary shows what it checked.
 
 ### Provider Examples
 
@@ -246,8 +251,8 @@ skip-drafts: true                                    # skip draft PRs until mark
 | `api-key` | — | Provider API key from a repository secret (required in `analyze` mode) |
 | `model` | *(provider default)* | Model override for all passes (required when `provider: openai-compatible`) |
 | `base-url` | — | Custom endpoint URL (allowed only when `provider: openai-compatible`) |
-| `github-token` | `${{ github.token }}` | Token used for PR comments, inline review suggestions, check runs, and reading files |
-| `push-token` | — | Optional PAT or GitHub App token used only to commit accepted edits so downstream CI workflows re-trigger on the bot's commit |
+| `github-token` | `${{ github.token }}` | Token used for PR comments, inline review suggestions, check runs, and reading files. If you change it, pass the same token to both jobs |
+| `push-token` | — | Optional PAT or GitHub App token used only to commit accepted edits, so CI runs on the bot's commit without waiting for approval |
 | `config-path` | `.github/drift-guard.yml` | Path to optional repository configuration file |
 
 ---
@@ -258,7 +263,7 @@ skip-drafts: true                                    # skip draft PRs until mark
 - **No code execution on `apply`:** The `apply` job never checks out or runs code from the PR branch; it verifies writer permissions, re-matches target lines via the GitHub API, and creates a commit directly via the Git Data API.
 - **Credential isolation:** Provider, API key, and server URL come strictly from workflow inputs (never from repository config files or runner environment variables).
 - **Fork pull requests:** Skipped in v1 with a notice, because GitHub withholds secrets on `pull_request` events from forks and pushing accepted edits back to a fork requires elevated cross-repo permissions.
-- **`GITHUB_TOKEN` commits & CI re-runs:** By GitHub design, commits made with the default `GITHUB_TOKEN` do not trigger new workflow runs (preventing infinite loops). If you require CI status checks to re-run automatically after accepting an edit, pass a fine-grained PAT or GitHub App token to `push-token`.
+- **`GITHUB_TOKEN` commits & CI re-runs:** When the bot commits an accepted edit with the default `GITHUB_TOKEN`, GitHub holds the pull request's workflow runs until someone with write access selects **Approve workflows to run** in the merge box. To have CI run on that commit by itself, pass a fine-grained PAT or GitHub App token to `push-token`.
 
 ---
 
