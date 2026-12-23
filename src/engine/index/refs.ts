@@ -10,13 +10,17 @@ const CODE_SPAN = /(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)/g;
 const LINK = /\[[^\]]*\]\(([^()\s]+)(?:\s+"[^"]*")?\)/g;
 const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 const COMMAND = /^(?:npm|npx|pnpm|yarn|node|bun|deno) /;
+const SCRIPT_RUN = /(?:^|&&|\|\||;)\s*(?:npm|pnpm|yarn|bun) run ([^\s;&|]+)/g;
 const ENV_NAME = /^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$/;
 const FILE_EXTENSION = /\.[A-Za-z0-9]{1,5}$/;
 
 export interface Found { at: number; ref: Ref }
 
+/** The package scripts a command line runs, in order: every `npm run <name>` of a chain such as `cd app && npm run build`. */
+export const scriptsRun = (line: string): string[] => [...line.matchAll(SCRIPT_RUN)].map((m) => m[1]!);
+
 function classifyCode(value: string): Ref['kind'] {
-  if (COMMAND.test(value)) return 'command';
+  if (COMMAND.test(value) || scriptsRun(value).length > 0) return 'command';
   if (ENV_NAME.test(value)) return 'env';
   if (!/\s/.test(value) && (value.includes('/') || FILE_EXTENSION.test(value))) return 'path';
   return 'code';

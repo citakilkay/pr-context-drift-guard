@@ -3,7 +3,7 @@ import type { DiffFacts } from '../diff/facts.ts';
 import { isIdentifierShaped, STOPWORDS, tokenize } from '../diff/tokens.ts';
 import { commentsForChange, type CodeComment } from '../index/comments.ts';
 import { docLines, type Claim, type IndexedDoc, type Section } from '../index/markdown.ts';
-import { proseOf } from '../index/refs.ts';
+import { proseOf, scriptsRun } from '../index/refs.ts';
 import type { Limits, RepoReader } from '../types.ts';
 import type { CoChange } from './cochange.ts';
 
@@ -26,7 +26,6 @@ const MAX_TOKEN_GREPS = 60;
 const MAX_EXCERPT_LINES = 80;
 const CO_CHANGE_LINES = 60;
 const GENERIC_NAMES = new Set(['index', 'main', 'types', 'utils', 'util', 'test', 'spec', 'readme', 'config', 'constants', 'helpers', 'mod', 'lib']);
-const SCRIPT_RUN = /^(?:npm|pnpm|yarn|bun) run (\S+)/;
 const CI_WORD = /\bCI\b/;
 const WORKFLOW_WORDS = /\b(?:workflows?|github actions)\b/i;
 const WORD_CHAR = /[A-Za-z0-9_$]/;
@@ -169,10 +168,10 @@ export async function buildShortlist(input: ShortlistInput): Promise<{ candidate
     add(docCandidate(doc, claim, 'ref-removed', 100, `removed-path:${hits[0]}`, text, hits));
   }
 
-  // ref-removed: `npm run <name>` for a removed script.
+  // ref-removed: `npm run <name>` for a removed script, anywhere in a chained command.
   const removedScripts = new Set(facts.scripts.removed);
   for (const { doc, claim, terms } of claims) {
-    const names = [...new Set(terms.commands.map((c) => SCRIPT_RUN.exec(c)?.[1]).filter((n): n is string => n !== undefined && removedScripts.has(n)))].sort(byText);
+    const names = [...new Set(terms.commands.flatMap((c) => scriptsRun(c)).filter((n) => removedScripts.has(n)))].sort(byText);
     if (names.length > 0) add(docCandidate(doc, claim, 'ref-removed', 100, `removed-script:${names[0]}`, `The PR removes the npm script \`${names[0]}\`.`, names));
   }
 

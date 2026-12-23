@@ -37,6 +37,17 @@ it('renders levels, edits, history and checkboxes, and parses ticks back', () =>
   const ticked = body.replace(`- [ ] Accept <!-- dg:apply:${R}:${OPT1} -->`, `- [x] Accept <!-- dg:apply:${R}:${OPT1} -->`);
   expect(parseTicks(ticked)).toEqual(new Set([`apply:${R}:${OPT1}`]));
 });
+it('names every file a proposal edits, once each, and counts those past three', () => {
+  const at = (path: string, startLine = 3): Edit => ({ path, startLine, endLine: startLine, before: 'old line', after: 'new line' });
+  const heading = (...paths: Edit[]) => renderComment(state([P(R, 'recommended', edits(...paths))])).split('\n').find((l) => l.startsWith('**1.'));
+  expect(heading(at('AGENTS.md'), at('AGENTS.md', 9), at('README.md'))).toBe('**1. `AGENTS.md`, `README.md`: T 1**');
+  expect(heading(...['a.md', 'b.md', 'c.md', 'd.md'].map((p) => at(p)))).toBe('**1. `a.md`, `b.md`, `c.md` and 1 more file: T 1**');
+});
+it('names the file of the recommended option, not of the first', () => {
+  const env = { ...opt(OPT2, 'Add it there', 'new line'), edits: [{ path: '.env.example', startLine: 1, endLine: 1, before: '', after: 'X=' }] };
+  const body = renderComment(state([P(R, 'recommended', { options: [opt(OPT1, 'Say it here', 'new line'), env], recommended: { option: 1, why: 'It lists the others.' } })]));
+  expect(body).toContain('**1. `.env.example`: T 1**');
+});
 it('renders the ticks it is given and says when nothing is open', () => {
   expect(renderComment(state([P(R, 'recommended')]), { ticks: new Set([`apply:${R}:${OPT1}`]) })).toContain(`- [x] Accept <!-- dg:apply:${R}:${OPT1} -->`);
   const none = renderComment(state([]));

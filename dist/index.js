@@ -122864,10 +122864,12 @@ var CODE_SPAN = /(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)/g;
 var LINK2 = /\[[^\]]*\]\(([^()\s]+)(?:\s+"[^"]*")?\)/g;
 var SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 var COMMAND = /^(?:npm|npx|pnpm|yarn|node|bun|deno) /;
+var SCRIPT_RUN = /(?:^|&&|\|\||;)\s*(?:npm|pnpm|yarn|bun) run ([^\s;&|]+)/g;
 var ENV_NAME = /^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$/;
 var FILE_EXTENSION = /\.[A-Za-z0-9]{1,5}$/;
+var scriptsRun = (line) => [...line.matchAll(SCRIPT_RUN)].map((m) => m[1]);
 function classifyCode(value) {
-  if (COMMAND.test(value)) return "command";
+  if (COMMAND.test(value) || scriptsRun(value).length > 0) return "command";
   if (ENV_NAME.test(value)) return "env";
   if (!/\s/.test(value) && (value.includes("/") || FILE_EXTENSION.test(value))) return "path";
   return "code";
@@ -122933,7 +122935,9 @@ function codeRefs(lines, startLine, endLine, fenced) {
     const text2 = lines[n - 1];
     if (text2.length > MAX_SCAN_LINE) continue;
     const found = [];
-    if (COMMAND_LINE.test(text2)) found.push({ at: text2.length - text2.trimStart().length, ref: { kind: "command", value: text2.trim(), line: n } });
+    if (COMMAND_LINE.test(text2) || scriptsRun(text2).length > 0) {
+      found.push({ at: text2.length - text2.trimStart().length, ref: { kind: "command", value: text2.trim(), line: n } });
+    }
     found.push(...proseRefs(text2, n));
     refs.push(...found.sort((a, b) => a.at - b.at).map((f) => f.ref));
   }
@@ -123166,7 +123170,6 @@ var MAX_TOKEN_GREPS = 60;
 var MAX_EXCERPT_LINES = 80;
 var CO_CHANGE_LINES = 60;
 var GENERIC_NAMES = /* @__PURE__ */ new Set(["index", "main", "types", "utils", "util", "test", "spec", "readme", "config", "constants", "helpers", "mod", "lib"]);
-var SCRIPT_RUN = /^(?:npm|pnpm|yarn|bun) run (\S+)/;
 var CI_WORD = /\bCI\b/;
 var WORKFLOW_WORDS = /\b(?:workflows?|github actions)\b/i;
 var WORD_CHAR = /[A-Za-z0-9_$]/;
@@ -123292,7 +123295,7 @@ async function buildShortlist(input2) {
   }
   const removedScripts = new Set(facts.scripts.removed);
   for (const { doc, claim: claim2, terms } of claims) {
-    const names = [...new Set(terms.commands.map((c) => SCRIPT_RUN.exec(c)?.[1]).filter((n) => n !== void 0 && removedScripts.has(n)))].sort(byText2);
+    const names = [...new Set(terms.commands.flatMap((c) => scriptsRun(c)).filter((n) => removedScripts.has(n)))].sort(byText2);
     if (names.length > 0) add(docCandidate(doc, claim2, "ref-removed", 100, `removed-script:${names[0]}`, `The PR removes the npm script \`${names[0]}\`.`, names));
   }
   const removedOnly = new Set([...facts.tokens.values()].filter((t) => t.removed && !t.added).map((t) => t.token));
@@ -125033,6 +125036,7 @@ var LETTERS = "ABC";
 var TODO_NOTE = "_The bot can't make this change. Make it in this PR, and the bot checks again after your next push._";
 var MAX_QUOTE = 80;
 var MAX_NOTICES = 5;
+var MAX_TITLE_FILES = 3;
 function fenceFor(text2, info2 = "") {
   const longest = Math.max(0, ...[...text2.matchAll(/`+/g)].map((m) => m[0].length));
   const ticks = "`".repeat(Math.max(3, longest + 1));
@@ -125050,7 +125054,12 @@ var codeSpan = (text2) => {
 };
 var where = (q) => `\`${inline2(q.path)}\` ${q.startLine === q.endLine ? `line ${q.startLine}` : `lines ${q.startLine}\u2013${q.endLine}`}`;
 var conflictTitle = (c) => `Goes against the ${inline2(c.tier)}: "${cut(inline2(c.higher.text))}"`;
-var pathOf = (p) => ((p.recommended ? p.options[p.recommended.option]?.edits[0] : void 0) ?? p.options[0]?.edits[0] ?? p.targets[0])?.path ?? "";
+var filesOf = (p) => {
+  const edited = [p.recommended ? p.options[p.recommended.option] : void 0, p.options[0]].find((o) => o && o.edits.length > 0)?.edits;
+  const files = [...new Set((edited ?? p.targets.slice(0, 1)).map((e) => `\`${inline2(e.path)}\``))];
+  const more = files.length - MAX_TITLE_FILES;
+  return files.slice(0, MAX_TITLE_FILES).join(", ") + (more > 0 ? ` and ${plural2(more, "more file")}` : "");
+};
 function diffBlock(e) {
   const side = (text2, sign) => text2 === "" ? [] : text2.split("\n").map((l) => `${sign}${l}`);
   const body = [...side(e.before, "-"), ...side(e.after, "+")].join("\n");
@@ -125062,7 +125071,7 @@ var proposedEdit = (o) => editDetails("Proposed edit", o);
 function checklistItem(p, n, ticks, showDiff) {
   const box = (label, b) => `- [${ticks?.has(boxKey(b)) ? "x" : " "}] ${label} <!-- dg:${boxKey(b)} -->`;
   const reject = box("Reject", { kind: "reject", id: p.id });
-  const out = [`**${n}. \`${inline2(pathOf(p))}\`: ${inline2(p.title)}**`, lineStart(p.reason), ""];
+  const out = [`**${n}. ${filesOf(p)}: ${inline2(p.title)}**`, lineStart(p.reason), ""];
   if (p.options.length === 1) {
     const only = p.options[0];
     if (!showDiff) return [...out, "_The proposed edit is too large to show in this comment, so it can't be accepted here._", ""];
@@ -125164,7 +125173,7 @@ function compose(s, ticks, hide2) {
     out.push("</details>", "");
   }
   const inlined = [
-    ...pending.filter((p) => p.inlineCommentId !== null).map((p) => `\`${inline2(pathOf(p))}\` (${inline2(p.title)})`),
+    ...pending.filter((p) => p.inlineCommentId !== null).map((p) => `${filesOf(p)} (${inline2(p.title)})`),
     ...open3.filter((c) => c.inlineCommentId !== null).map((c) => `\`${inline2(c.lower.path)}\` (conflict with the ${inline2(c.tier)})`)
   ];
   if (inlined.length > 0) out.push(`Also posted inline: ${inlined.join("; ")}.`, "");

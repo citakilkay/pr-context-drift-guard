@@ -33,6 +33,13 @@ it('flags removed tokens and scripts, but not a token still used in code', async
     ['README.md', 3, 'mention', 'touched:placeOrder'],
   ]);
 });
+it('flags a removed script anywhere in a chained command, under one cause', async () => {
+  const r = await buildShortlist(input({
+    docs: new Map([doc('AGENTS.md', ['Run `npm run typecheck && npm test && npm run seed`.', '', 'Run `npm run seed; echo done`.', '',
+      '```bash', 'cd app && npm run seed', '```', '', 'Run `npm run seed:all && npm test`.', ''].join('\n'))]),
+    facts: facts({ scripts: { added: ['db:seed'], removed: ['seed'] } }) }));
+  expect(brief(r)).toEqual([1, 3, 5].map((line) => ['AGENTS.md', line, 'ref-removed', 'removed-script:seed']));
+});
 it('does not match plain words in prose', async () => {
   const r = await buildShortlist(input({ docs: new Map([doc('docs/a.md', 'Every order is logged.\n\nSee `order.ts` for details.\n\nThe decision service decides.\n')]),
     facts: facts({ touchedPaths: ['src/order.ts'], tokens: new Map([touch('DecisionService')]) }) }));

@@ -32,6 +32,10 @@ it('skips over-long lines in fenced code too', () => {
   const idx = indexDocument('a.md', ['```', `node ${'x'.repeat(4000)}/a.ts`, '```'].join('\n'), 'markdown');
   expect(idx.claims[0]!.refs).toEqual([]);
 });
+it('reads a chained script run in fenced code, whatever the chain starts with', () => {
+  const idx = indexDocument('a.md', ['```bash', 'cd app && npm run seed', 'cd app && ls', '```'].join('\n'), 'markdown');
+  expect(idx.claims[0]!.refs).toEqual([{ kind: 'command', value: 'cd app && npm run seed', line: 2 }]);
+});
 it('adds an untitled section for text before the first heading', () => {
   expect(indexDocument('a.md', 'Intro line\n\n# Title\nBody\n', 'markdown').sections[0]).toEqual({ heading: '', level: 0, startLine: 1, endLine: 2 });
 });

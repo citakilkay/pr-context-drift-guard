@@ -10,6 +10,7 @@ const LETTERS = 'ABC';
 const TODO_NOTE = '_The bot can\'t make this change. Make it in this PR, and the bot checks again after your next push._';
 const MAX_QUOTE = 80;
 const MAX_NOTICES = 5;
+const MAX_TITLE_FILES = 3;
 type Hide = 'none' | 'optional';
 
 /** A code fence longer than any backtick run in the text, so the text can't close it early. */
@@ -38,9 +39,13 @@ const codeSpan = (text: string) => {
 const where = (q: Quote) => `\`${inline(q.path)}\` ${q.startLine === q.endLine ? `line ${q.startLine}` : `lines ${q.startLine}–${q.endLine}`}`;
 /** A conflict's title (§5.1): its tier and the higher quote, cut to 80 characters. */
 const conflictTitle = (c: Conflict) => `Goes against the ${inline(c.tier)}: "${cut(inline(c.higher.text))}"`;
-/** The file an item is about: the first edit of the recommended option, else of option 0, else the first target. */
-const pathOf = (p: Proposal) =>
-  ((p.recommended ? p.options[p.recommended.option]?.edits[0] : undefined) ?? p.options[0]?.edits[0] ?? p.targets[0])?.path ?? '';
+/** The files an item is about: those the recommended option edits, else option 0, else the first target. Past three, they are counted. */
+const filesOf = (p: Proposal) => {
+  const edited = [p.recommended ? p.options[p.recommended.option] : undefined, p.options[0]].find((o) => o && o.edits.length > 0)?.edits;
+  const files = [...new Set((edited ?? p.targets.slice(0, 1)).map((e) => `\`${inline(e.path)}\``))];
+  const more = files.length - MAX_TITLE_FILES;
+  return files.slice(0, MAX_TITLE_FILES).join(', ') + (more > 0 ? ` and ${plural(more, 'more file')}` : '');
+};
 
 /** Every line of the edit: Accept commits exactly what is shown here, so nothing is cut short. */
 function diffBlock(e: Edit): string[] {
@@ -60,7 +65,7 @@ const proposedEdit = (o: Option) => editDetails('Proposed edit', o);
 function checklistItem(p: StoredProposal, n: number, ticks: ReadonlySet<string> | undefined, showDiff: boolean): string[] {
   const box = (label: string, b: Box) => `- [${ticks?.has(boxKey(b)) ? 'x' : ' '}] ${label} <!-- dg:${boxKey(b)} -->`;
   const reject = box('Reject', { kind: 'reject', id: p.id });
-  const out = [`**${n}. \`${inline(pathOf(p))}\`: ${inline(p.title)}**`, lineStart(p.reason), ''];
+  const out = [`**${n}. ${filesOf(p)}: ${inline(p.title)}**`, lineStart(p.reason), ''];
   if (p.options.length === 1) {
     const only = p.options[0]!;
     if (!showDiff) return [...out, '_The proposed edit is too large to show in this comment, so it can\'t be accepted here._', ''];
@@ -171,7 +176,7 @@ function compose(s: State, ticks: ReadonlySet<string> | undefined, hide: Hide): 
     out.push('</details>', '');
   }
 
-  const inlined = [...pending.filter((p) => p.inlineCommentId !== null).map((p) => `\`${inline(pathOf(p))}\` (${inline(p.title)})`),
+  const inlined = [...pending.filter((p) => p.inlineCommentId !== null).map((p) => `${filesOf(p)} (${inline(p.title)})`),
     ...open.filter((c) => c.inlineCommentId !== null).map((c) => `\`${inline(c.lower.path)}\` (conflict with the ${inline(c.tier)})`)];
   if (inlined.length > 0) out.push(`Also posted inline: ${inlined.join('; ')}.`, '');
 

@@ -1,5 +1,5 @@
 import MarkdownIt from 'markdown-it';
-import { extractRefs, MAX_SCAN_LINE, proseRefs, type Found, type Ref } from './refs.ts';
+import { extractRefs, MAX_SCAN_LINE, proseRefs, scriptsRun, type Found, type Ref } from './refs.ts';
 
 export interface Claim { path: string; startLine: number; endLine: number; text: string; kind: 'heading' | 'paragraph' | 'list-item' | 'table-row' | 'code-block' | 'line'; section: string; refs: Ref[] }
 export interface Section { heading: string; level: number; startLine: number; endLine: number }
@@ -34,7 +34,9 @@ function codeRefs(lines: string[], startLine: number, endLine: number, fenced: b
     const text = lines[n - 1]!;
     if (text.length > MAX_SCAN_LINE) continue;
     const found: Found[] = [];
-    if (COMMAND_LINE.test(text)) found.push({ at: text.length - text.trimStart().length, ref: { kind: 'command', value: text.trim(), line: n } });
+    if (COMMAND_LINE.test(text) || scriptsRun(text).length > 0) {
+      found.push({ at: text.length - text.trimStart().length, ref: { kind: 'command', value: text.trim(), line: n } });
+    }
     found.push(...proseRefs(text, n));
     refs.push(...found.sort((a, b) => a.at - b.at).map((f) => f.ref));
   }
