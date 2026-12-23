@@ -18,7 +18,7 @@ npm run typecheck                                             # tsc type check o
 npm test                                                      # full vitest suite
 npx vitest run src/engine/assemble.test.ts                    # single test file
 npx vitest run src/engine/assemble.test.ts -t "groups drafts" # filter by test name
-npm run build                                                 # bundle src/action/entry.ts -> dist/index.js
+npm run build                                                 # bundle src/action/entry.ts -> dist/index.js, dist/licenses.txt
 npm run smoke                                                 # run dist/index.js with synthetic GitHub events
 npm run eval                                                  # offline replay evaluation CLI (prints usage)
 ```
@@ -29,7 +29,7 @@ Full CI check:
 npm run typecheck && npm test && npm run build && git diff --exit-code -- dist/ && npm run smoke
 ```
 
-`dist/index.js` is committed to the repository, and CI fails if a fresh build differs from `dist/`. Whenever you modify `src/engine/`, `src/action/`, or runtime dependencies, run `npm run build` and commit `dist/index.js` alongside your changes.
+`dist/index.js` and `dist/licenses.txt` (the bundled packages' license texts) are committed to the repository, and CI fails if a fresh build differs from `dist/`. Whenever you modify `src/engine/`, `src/action/`, or runtime dependencies, run `npm run build` and commit `dist/` alongside your changes.
 
 ## Architecture
 

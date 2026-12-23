@@ -268,7 +268,7 @@ Because deterministic shortlisting filters your repository down to affected clai
 
 - **Median runtime:** ~20–35 seconds per PR.
 - **Typical cost per PR:** ~\$0.01–\$0.06 on `claude-haiku-5-5` or `deepseek-flash`, and ~\$0.15–\$0.25 on `claude-sonnet-5-5` (well below the \$0.50–\$2.00 cost of full agentic PR review sessions).
-- On a 69-case historical replay benchmark (drift replays, doc-sync pairs, quiet PRs, and seeded concept contradictions), `claude-sonnet-5-5` achieved **94% conflict precision** with **0 false conflicts across 21 quiet PRs**. *(Note: Anthropic and DeepSeek were benchmarked directly; OpenAI and Gemini adapters share the same validated contract with provisional default models.)*
+- On a 69-case historical replay benchmark (drift replays, doc-sync pairs, quiet PRs, and seeded concept contradictions), `claude-sonnet-5-5` achieved **94% conflict precision** (15 of 16) with **0 false conflicts across 21 quiet PRs**, and **73% precision on Recommended proposals** (19 of 26). *(Note: Anthropic and DeepSeek were benchmarked directly; OpenAI and Gemini adapters share the same validated contract with provisional default models.)*
 
 ---
 
