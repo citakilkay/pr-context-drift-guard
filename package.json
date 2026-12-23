@@ -1,6 +1,6 @@
 {
   "name": "pr-context-drift-guard",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "description": "GitHub Action that keeps docs, code comments, and AI agent context files in sync on pull requests and flags document-hierarchy conflicts.",
   "license": "MIT",
