@@ -83,7 +83,7 @@ export function mergeState(previous: State | null, result: AnalyzeResult,
   return {
     v: 3, headSha: ctx.headSha, proposals: [...pending.slice(0, ctx.maxProposals), ...history],
     conflicts: [...open.slice(0, ctx.maxConflicts), ...conflictHistory],
-    conflictsOmitted: result.conflictsOmitted + Math.max(0, open.length - ctx.maxConflicts), hierarchy: result.hierarchy, configPath: ctx.configPath,
+    conflictsOmitted: result.conflictsOmitted + Math.max(0, open.length - ctx.maxConflicts), hierarchy: result.hierarchy, configPath: ctx.configPath, failed: result.failed,
     omitted: result.omitted + Math.max(0, pending.length - ctx.maxProposals), notes: [...result.notes, ...ctx.extraNotes],
   };
 }
@@ -104,7 +104,10 @@ export async function runAnalyze(d: AnalyzeRunDeps): Promise<AnalyzeOutcome> {
     // What binds comes from the base branch (§3.5, §6.6); its warnings were the base PR's to see, so only the head's become notes.
     const baseConfig = loadConfig(await d.repo.readFile(pull.baseSha, d.configPath)).config;
     if (pull.draft && config.skipDrafts) return await skip('draft', 'Skipped: draft pull request.');
-    if (d.model === null) return await skip('no-key', 'No model key: set the api-key input.');
+    if (d.model === null) {
+      d.log.warning('Context Drift Guard: this PR was not checked. No model key: set the api-key input.');
+      return await skip('no-key', 'No model key: set the api-key input.');
+    }
 
     const sticky = (await d.api.listComments(d.prNumber)).find((c) => c.userLogin === d.botLogin && c.body.includes(STICKY_MARKER));
     let previous = sticky ? decodeState(sticky.body) : null;
@@ -227,9 +230,18 @@ export async function runAnalyze(d: AnalyzeRunDeps): Promise<AnalyzeOutcome> {
         if (inlineEligible(e, diffs) && await inPlace(e)) eligible.push({ id: c.id, edit: e, body: renderConflictSuggestion(c) });
       }
       if (eligible.length > 0) {
+        // The bot's inline comments by their text, the newest winning. One already there, from a run that couldn't record its id, is taken
+        // over and not posted again.
+        const byBody = async () => new Map((await d.api.listReviewComments(d.prNumber)).filter((c) => c.userLogin === d.botLogin).reverse().map((c) => [c.body, c.id]));
         try {
-          const ids = await d.api.createReview(d.prNumber, pull.headSha, eligible.map(({ edit: e, body }) => ({ path: e.path, startLine: e.startLine, line: e.endLine, body })));
-          const commentFor = new Map(eligible.map((x, i) => [x.id, ids[i]!]));
+          let ids = await byBody();
+          const fresh = eligible.filter((x) => !ids.has(x.body));
+          if (fresh.length > 0) {
+            await d.api.createReview(d.prNumber, pull.headSha, fresh.map(({ edit: e, body }) => ({ path: e.path, startLine: e.startLine, line: e.endLine, body })));
+            ids = await byBody().catch(() => ids);
+          }
+          // A comment GitHub doesn't list yet has no id: its item is in the checklist as well this time, and the next run takes it over.
+          const commentFor = new Map(eligible.flatMap((x) => (ids.has(x.body) ? [[x.id, ids.get(x.body)!] as const] : [])));
           state = { ...state, proposals: state.proposals.map((p) => (commentFor.has(p.id) ? { ...p, inlineCommentId: commentFor.get(p.id)! } : p)),
             conflicts: state.conflicts.map((c) => (c.status === 'open' && commentFor.has(c.id) ? { ...c, inlineCommentId: commentFor.get(c.id)! } : c)) };
           outcome.inline = eligible.length;
@@ -252,11 +264,15 @@ export async function runAnalyze(d: AnalyzeRunDeps): Promise<AnalyzeOutcome> {
       const latest = (await d.api.listComments(d.prNumber)).find((c) => c.id === sticky.id);
       await d.api.updateComment(sticky.id, renderComment(state, { ticks: parseTicks(latest?.body ?? sticky.body) }));
       outcome.posted = 'updated';
-    } else if (state.proposals.length > 0 || state.conflicts.length > 0) {
+    } else if (state.proposals.length > 0 || state.conflicts.length > 0 || state.failed?.all) {
       await d.api.createComment(d.prNumber, renderComment(state));
       outcome.posted = 'created';
     }
 
+    if (result.failed) {
+      const { all, checks, reason } = result.failed;
+      d.log.warning(`Context Drift Guard: ${all ? 'this PR was not checked' : `${checks} check(s) got no usable answer from the model`}. ${reason}`);
+    }
     const count = (level: StoredProposal['level']) => pending.filter((p) => p.level === level).length;
     const u = result.usage;
     d.summary.add([

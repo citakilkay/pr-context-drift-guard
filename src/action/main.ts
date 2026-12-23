@@ -6,7 +6,7 @@ import { runApply, type CommentEvent } from './apply-run.ts';
 import { createPrApi } from './github-api.ts';
 import { modelSetup } from './model-setup.ts';
 
-/** Comments and reviews made with GITHUB_TOKEN appear as this user. */
+/** Comments and reviews made with GITHUB_TOKEN appear as this user; used when GitHub doesn't say whose token it is. */
 const BOT_LOGIN = 'github-actions[bot]';
 
 /** The mode for an event: pull requests analyze, comment edits apply; an explicit `analyze` or `apply` input wins. */
@@ -39,6 +39,8 @@ export async function main(): Promise<void> {
     }
     const { owner, repo } = context.repo;
     const api = createPrApi(core.getInput('github-token'), owner, repo);
+    // A github-token from an app or a person posts under another login, and the bot must find its own comments again.
+    const botLogin = () => api.login().catch(() => BOT_LOGIN);
     const configPath = core.getInput('config-path') || '.github/drift-guard.yml';
     const summary: Summary = { add: (markdown) => { core.summary.addRaw(markdown, true); }, write: async () => { await core.summary.write(); } };
     const log: Logger = { info: (m) => core.info(m), warning: (m) => core.warning(m) };
@@ -67,7 +69,7 @@ export async function main(): Promise<void> {
       }
       const outcome = await runAnalyze({
         api, repo: repoReader, model: setup.client, defaultModel: setup.defaultModel, provider: setup.provider,
-        prNumber: pullRequest.number, configPath, botLogin: BOT_LOGIN, now: new Date(), summary, log,
+        prNumber: pullRequest.number, configPath, botLogin: await botLogin(), now: new Date(), summary, log,
       });
       core.info(`Context Drift Guard: ${outcome.skipped ? `skipped (${outcome.skipped})` : `${outcome.pending} pending, ${outcome.inline} inline, comment ${outcome.posted}`}.`);
       return;
@@ -80,7 +82,7 @@ export async function main(): Promise<void> {
     }
     const pushToken = core.getInput('push-token');
     const outcome = await runApply({
-      api, pushApi: pushToken ? createPrApi(pushToken, owner, repo) : api, botLogin: BOT_LOGIN, configPath, summary, log, event,
+      api, pushApi: pushToken ? createPrApi(pushToken, owner, repo) : api, botLogin: await botLogin(), configPath, summary, log, event,
     });
     core.info(`Context Drift Guard: ${outcome.ignored ? `ignored (${outcome.ignored})` : `applied ${outcome.applied.length}, rejected ${outcome.rejected.length}, outdated ${outcome.outdated.length}`}.`);
   } catch (err) {

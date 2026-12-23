@@ -11,6 +11,7 @@ const TODO_NOTE = '_The bot can\'t make this change. Make it in this PR, and the
 const MAX_QUOTE = 80;
 const MAX_NOTICES = 5;
 const MAX_TITLE_FILES = 3;
+const MAX_FAILURE = 200;
 type Hide = 'none' | 'optional';
 
 /** A code fence longer than any backtick run in the text, so the text can't close it early. */
@@ -28,7 +29,7 @@ const inline = (text: string) => text.replace(/\s*[\r\n]+\s*/g, ' ').replaceAll(
 /** inline(), for text that starts a line: a leading ``` or ~~~ run is escaped so it can't open a code fence over the boxes. */
 const lineStart = (text: string) => inline(text).replace(/^(\s*)(`{3,}|~{3,})/, '$1\\$2');
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
-const cut = (text: string) => (text.length > MAX_QUOTE ? `${text.slice(0, MAX_QUOTE)}…` : text);
+const cut = (text: string, max = MAX_QUOTE) => (text.length > max ? `${text.slice(0, max)}…` : text);
 /** inline() in a code span whose backtick run is longer than any in the text. */
 const codeSpan = (text: string) => {
   const t = inline(text);
@@ -117,10 +118,23 @@ function notices(s: State): string[] {
     const lines = h.changedByPr.slice(0, MAX_NOTICES)
       .map((c) => `**This PR changes a higher doc:** \`${inline(c.path)}\`${c.section === '' ? '' : ` §${inline(c.section)}`} (${inline(c.tier)}).`);
     if (h.changedByPr.length > MAX_NOTICES) lines.push(`…and ${h.changedByPr.length - MAX_NOTICES} more.`);
-    out.push([...lines, 'Docs below it were checked against the new text.'].join('\n'), '');
+    if (!s.failed?.all) lines.push('Docs below it were checked against the new text.');
+    out.push(lines.join('\n'), '');
   }
   if (h?.configChanged) out.push('**The hierarchy config changes in this PR.** The new hierarchy applies once it is merged.', '');
   return out;
+}
+
+/** What the last run couldn't check, said in the open and not under Notes: a run that failed must never read as a clean one. */
+function failureLine(s: State, items: number): string[] {
+  if (!s.failed) return [];
+  const { checks, all, reason } = s.failed;
+  const at = s.headSha.slice(0, 7);
+  const why = `(${codeSpan(cut(inline(reason), MAX_FAILURE))})`;
+  const what = !all ? `**At ${at}, ${plural(checks, 'check')} got no usable answer from the model** ${why}, so something may be missing here.`
+    : `**This PR was not checked at ${at}:** ${checks === 0 ? 'the analysis failed' : 'the model gave no usable answer'} ${why}.`
+      + (items > 0 ? ' The items below are from an earlier run.' : '');
+  return [`${what} Push again or re-run the workflow to retry.`, ''];
 }
 
 /** The hierarchy line (§3.5), when a conflict, a cascade proposal or a higher-doc notice is shown. */
@@ -139,15 +153,15 @@ function compose(s: State, ticks: ReadonlySet<string> | undefined, hide: Hide): 
   const open = s.conflicts.filter((c) => c.status === 'open');
   const out = [STICKY_MARKER];
   if (pending.length === 0 && open.length === 0) {
-    out.push('## Context Drift Guard: no open items', '', ...notices(s),
-      `Checked ${s.headSha.slice(0, 7)}. Nothing in this PR leaves the context out of date.`, '');
+    out.push(`## Context Drift Guard: ${s.failed?.all ? 'not checked' : 'no open items'}`, '', ...notices(s), ...failureLine(s, 0));
+    if (!s.failed) out.push(`Checked ${s.headSha.slice(0, 7)}. Nothing in this PR leaves the context out of date.`, '');
   } else {
     const counts = [open.length > 0 ? plural(open.length, 'conflict') : null, pending.length > 0 ? plural(pending.length, 'proposal') : null];
     const files = new Set(pending.flatMap((p) => p.options.flatMap((o) => o.edits.map((e) => e.path)))).size;
     const higher = new Set(open.map((c) => c.higher.path)).size;
     const what = [open.length > 0 ? `goes against ${plural(higher, 'higher doc')}` : null,
       pending.length > 0 ? `changes things that ${plural(files, 'context file')} describe${files === 1 ? 's' : ''}` : null];
-    out.push(`## Context Drift Guard: ${counts.filter((c) => c !== null).join(', ')}`, '', ...notices(s),
+    out.push(`## Context Drift Guard: ${counts.filter((c) => c !== null).join(', ')}`, '', ...notices(s), ...failureLine(s, pending.length + open.length),
       `This PR ${what.filter((w) => w !== null).join(' and ')}. `
       + 'Tick **Accept**, or **Apply** under the option you want, and the bot commits it to this branch. '
       + 'Where an item has options, the bot marks the one it recommends. '

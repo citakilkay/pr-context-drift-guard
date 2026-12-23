@@ -18,8 +18,14 @@ const answer = (req: ModelRequest) => (req.purpose === 'verify' ? STALE : { item
 const BASE = { 'package.json': '{"scripts":{"seed":"node seed.ts"}}\n', 'README.md': '# App\n\nRun `npm run seed` first.\n', 'seed.ts': 'export {};\n' };
 const HEAD = { 'package.json': '{"scripts":{"db:seed":"node seed.ts"}}\n' };
 const SEED_LINE = 'Run `npm run seed` first.';
+/** HEAD, with a README change that puts the outdated line inside the diff. */
+const INLINE_HEAD = { ...HEAD, 'README.md': '# App\n\nRun `npm run seed` first.\nMore.\n' };
 const summary = () => ({ lines: [] as string[], add(m: string) { this.lines.push(m); }, async write() {} });
 const log = { info() {}, warning() {} };
+/** A log that keeps its warnings. */
+const listening = () => { const warnings: string[] = []; return { warnings, log: { info() {}, warning: (m: string) => { warnings.push(m); } } }; };
+const failing = (message = '401 bad key') => new FakeModel(() => { throw new ModelError('api', message); });
+const clean = () => new FakeModel((req) => (req.purpose === 'verify' ? { ...STALE, holds: true } : { items: [] }));
 async function setup(base: Record<string, string>, head: Record<string, string | null>, pull: Partial<FakePrApi['pull']> = {}) {
   const b = await fx.commit(base, 'base');
   const h = await fx.commit(head, 'head');
@@ -79,6 +85,48 @@ it('falls back to the checklist when GitHub rejects the review', async () => {
   expect(api.comments[0]!.body).toMatch(/- \[ \] Accept <!-- dg:apply:[0-9a-f]{12}:[0-9a-f]{12} -->/);
   expect(api.comments[0]!.body).toContain('Inline suggestions could not be posted');
 });
+it('posts an inline suggestion once, however many runs follow', async () => {
+  const { api, run } = await setup(BASE, INLINE_HEAD);
+  for (let i = 0; i < 3; i++) await run();
+  expect(api.reviews).toHaveLength(1);
+  expect(pendingOf(api).map((p) => p.inlineCommentId)).toEqual([api.reviewComments[0]!.id]);
+  expect(api.comments[0]!.body).not.toContain('could not be posted');
+});
+it('takes over an inline suggestion GitHub did not list right after it was posted', async () => {
+  const { api, run } = await setup(BASE, INLINE_HEAD);
+  api.lagReviewComments = 1;
+  await run();
+  expect(pendingOf(api).map((p) => p.inlineCommentId)).toEqual([null]);   // in the checklist as well, this once
+  expect(api.comments[0]!.body).not.toContain('could not be posted');
+  await run();
+  expect(pendingOf(api).map((p) => p.inlineCommentId)).toEqual([api.reviewComments[0]!.id]);
+  expect(api.reviews).toHaveLength(1);
+});
+it('never takes over a comment someone else wrote', async () => {
+  const { api, run } = await setup(BASE, INLINE_HEAD);
+  await run();
+  const copy = { id: 9, userLogin: 'someone', body: api.reviewComments[0]!.body };
+  api.comments = [];
+  api.reviewComments = [copy];
+  await run();
+  expect(api.reviews).toHaveLength(2);
+  expect(pendingOf(api).map((p) => p.inlineCommentId)).not.toEqual([9]);
+});
+it('rejects an inline suggestion whose thread was resolved, and never posts it again', async () => {
+  const { api, run } = await setup(BASE, INLINE_HEAD);
+  await run();
+  api.threads = [{ resolved: true, commentIds: [api.reviewComments[0]!.id] }];
+  await run();
+  await run();
+  expect(api.comments[0]!.body).toContain('Rejected (1)');
+  expect(api.reviews).toHaveLength(1);
+});
+it('keeps to one comment when its token posts under another login', async () => {
+  const { api, run } = await setup(BASE, HEAD);
+  api.botLogin = 'my-app[bot]';
+  for (let i = 0; i < 2; i++) await run(undefined, undefined, { botLogin: await api.login() });
+  expect(api.comments).toHaveLength(1);
+});
 it('keeps a ticked box and does not re-propose rejected items on the next run', async () => {
   const { api, run, item } = await raised();
   const key = `apply:${item.id}:${item.options[0]!.id}`;
@@ -129,10 +177,13 @@ it('names the provider and the models in the job summary', async () => {
   expect(s.lines.join('\n')).toContain('Provider openai; models: verify gpt-6.1-sol, missing context gpt-6-luna, conflicts gpt-6-luna.');
 });
 it('asks for the api-key input when there is no key', async () => {
-  const { run } = await setup(BASE, HEAD);
+  const { api, run } = await setup(BASE, HEAD);
   const s = summary();
-  expect((await run(null, s)).skipped).toBe('no-key');
+  const l = listening();
+  expect((await run(null, s, { log: l.log })).skipped).toBe('no-key');
   expect(s.lines.join('\n')).toContain('No model key: set the api-key input.');
+  expect(l.warnings).toEqual(['Context Drift Guard: this PR was not checked. No model key: set the api-key input.']);
+  expect(api.comments).toEqual([]);   // Dependabot's runs never get the key
 });
 it("asks the model with the run's default model when the config names none", async () => {
   const { run } = await setup(BASE, HEAD);
@@ -140,12 +191,38 @@ it("asks the model with the run's default model when the config names none", asy
   await run(model, summary(), { defaultModel: 'm-run' });
   expect(new Set(model.requests.map((r) => r.model))).toEqual(new Set(['m-run']));
 });
-it('never throws when the model fails, and says so in the summary', async () => {
-  const { run } = await setup(BASE, HEAD);
+it('says on the PR, in the log and in the summary when the model fails, until a run works', async () => {
+  const { api, run } = await setup(BASE, HEAD);
   const s = summary();
-  const out = await run(new FakeModel(() => { throw new ModelError('api', 'overloaded'); }), s);
-  expect(out.posted).toBe('none');
-  expect(s.lines.join('\n')).toContain('Model error');
+  const l = listening();
+  expect((await run(failing(), s, { log: l.log })).posted).toBe('created');
+  expect(api.comments[0]!.body).toContain('## Context Drift Guard: not checked');
+  expect(s.lines.join('\n')).toContain('Model error: 401 bad key');
+  expect(l.warnings).toEqual(['Context Drift Guard: this PR was not checked. 401 bad key']);
+  await run(clean());
+  expect(api.comments).toHaveLength(1);
+  expect(api.comments[0]!.body).toContain('Nothing in this PR leaves the context out of date.');
+});
+it('never calls a PR clean when a later run fails', async () => {
+  const { api, run } = await raised();
+  api.pull.headSha = await fx.commit({ 'README.md': '# App\n\nRun `npm run db:seed` first.\n', 'docs/setup.md': '# Setup\n\nRun `npm run seed` there.\n' }, 'fix one, add another');
+  await run(failing());
+  expect(api.comments[0]!.body).toContain('**This PR was not checked at');
+  expect(api.comments[0]!.body).not.toContain('Nothing in this PR');
+});
+it('keeps the open items when a later run fails, and says they are older', async () => {
+  const { api, run } = await raised();
+  await run(failing());
+  expect(pendingOf(api)).toHaveLength(1);
+  expect(api.comments[0]!.body).toContain('The items below are from an earlier run.');
+});
+it('only warns when some checks fail and nothing is found', async () => {
+  const { api, run } = await setup(BASE, HEAD);
+  const l = listening();
+  const some = new FakeModel((req) => { if (req.purpose !== 'verify') throw new ModelError('api', '529 overloaded'); return { ...STALE, holds: true }; });
+  expect((await run(some, undefined, { log: l.log })).posted).toBe('none');
+  expect(l.warnings).toEqual(['Context Drift Guard: 1 check(s) got no usable answer from the model. 529 overloaded']);
+  expect(api.comments).toEqual([]);
 });
 
 it('moves an item fixed by hand to Resolved, naming the commit', async () => {
@@ -378,6 +455,14 @@ it('sets the conflicts check when a tier blocks', async () => {
   const { api, run } = await setup(H_BASE, { 'package.json': PKG(PRISMA_LINE) });
   await run(tiered(CONTRA));
   expect(api.checkRuns).toEqual([expect.objectContaining({ headSha: api.pull.headSha, name: 'Context Drift Guard: conflicts', conclusion: 'failure' })]);
+});
+it('leaves the conflicts check neutral when nothing was checked, unless a conflict is still open', async () => {
+  const { api, run } = await setup(H_BASE, { 'package.json': PKG(PRISMA_LINE) });
+  await run(failing());
+  expect(api.checkRuns.at(-1)).toMatchObject({ conclusion: 'neutral', title: 'Not checked' });
+  await run(tiered(CONTRA));
+  await run(failing());
+  expect(api.checkRuns.at(-1)).toMatchObject({ conclusion: 'failure' });
 });
 it('sets no conflicts check for an inferred hierarchy', async () => {
   const { '.github/drift-guard.yml': _, ...inferred } = H_BASE;

@@ -58,6 +58,9 @@ it('limits additions to agent files to 3 lines', async () => {
     { replacement: { before: 'Rules.', after: 'Rules.\n- a\n- b\n- c\n- d' } }));
   expect(r.dropped).toEqual({ 'invalid:too-large': 1 });
 });
+it('counts a search that finds nothing missing as answered', async () => {
+  expect((await run(scripted({ items: [] }))).dropped).toEqual({ 'nothing-missing': 1 });
+});
 it('drops low-confidence items and items over the cap', async () => {
   const fix = { replacement: { before: 'CLOB_URL=https://x', after: 'CLOB_URL=https://x\nCLOB_MAX_RETRIES=3' } };
   const r = await run(scripted({ items: [item({ confidence: 'low' }), item({}), item({})] }, fix), true, { maxItems: 1 });

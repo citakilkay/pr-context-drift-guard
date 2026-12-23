@@ -37,6 +37,11 @@ it('round-trips a v3 state and ignores a v2 block', () => {
   expect(decodeState(block(2, V2))).toBeNull();
   expect(decodeState(`${encodeState(S)}\n${block(2, V2)}`)).toEqual(S);
 });
+it('keeps what the last run could not check, and reads a state from before that was stored', () => {
+  const failed = { checks: 2, all: true, reason: '401 bad key' };
+  expect(decodeState(encodeState({ ...S, failed }))).toEqual({ ...S, failed });
+  expect(decodeState(encodeState(S))!.failed).toBeUndefined();
+});
 it('rejects a stored conflict recommendation with no plan-change option, or naming a missing one', () => {
   expect(decodeState(block(3, { ...S, conflicts: [{ ...C, planChanged: null }] }))).toBeNull();
   expect(decodeState(block(3, { ...S, conflicts: [{ ...C, planChanged: null, recommended: null }] }))).not.toBeNull();

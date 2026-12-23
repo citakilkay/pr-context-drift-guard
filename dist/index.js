@@ -94269,6 +94269,12 @@ var ModelError = class extends Error {
 };
 
 // src/engine/model/anthropic.ts
+function errorText2(err) {
+  const { status, error: error62 } = err ?? {};
+  const message = error62?.error?.message;
+  if (status !== void 0 && typeof message === "string") return `${status} ${message}`;
+  return err instanceof Error ? err.message : String(err);
+}
 function createAnthropicClient(opts) {
   const client = withoutEnv("ANTHROPIC_", () => new Anthropic({
     apiKey: opts.apiKey,
@@ -94290,7 +94296,7 @@ function createAnthropicClient(opts) {
           output_config: { format: { type: "json_schema", schema: req.schema }, effort: req.effort }
         });
       } catch (err) {
-        throw new ModelError("api", err instanceof Error ? err.message : String(err));
+        throw new ModelError("api", errorText2(err));
       }
       const u = message.usage;
       const usage = { inputTokens: u.input_tokens, outputTokens: u.output_tokens, cacheReadTokens: u.cache_read_input_tokens ?? 0, cacheWriteTokens: u.cache_creation_input_tokens ?? 0 };
@@ -96740,10 +96746,10 @@ var WorkloadIdentityAuth = class _WorkloadIdentityAuth {
       redirect: "manual"
     });
     if (!response.ok) {
-      const errorText2 = await response.text();
+      const errorText3 = await response.text();
       let body2 = void 0;
       try {
-        body2 = JSON.parse(errorText2);
+        body2 = JSON.parse(errorText3);
       } catch {
       }
       if (response.status === 400 || response.status === 401 || response.status === 403) {
@@ -124468,6 +124474,7 @@ async function findMissingContext(args) {
     failed(err, 1);
     return { drafts, dropped, errors };
   }
+  if (found.items.length === 0) drop("nothing-missing");
   const addedText = [...args.facts.addedLines.values()].flatMap((lines) => [...lines.values()].map(collapse));
   const kept = [];
   for (const item of found.items) {
@@ -124645,6 +124652,15 @@ var mergeCounts = (...all) => {
   for (const counts of all) for (const [k, v] of Object.entries(counts)) out[k] = (out[k] ?? 0) + v;
   return out;
 };
+var FAILED = ["model-error", "bad-output"];
+function failedChecks(passes, conflicts) {
+  const dropped = Object.entries(mergeCounts(...passes.map((p) => p.dropped)));
+  const count = (keep) => dropped.reduce((n, [why, k]) => n + (keep(why) ? k : 0), 0);
+  const checks = count((why) => FAILED.includes(why));
+  if (checks === 0) return null;
+  const answered = conflicts + passes.reduce((n, p) => n + p.drafts.length, 0) + count((why) => why !== "budget" && !FAILED.includes(why));
+  return { checks, all: answered === 0, reason: passes.flatMap((p) => p.errors)[0] ?? "the answers did not match the expected format" };
+}
 function withinTiers(d, allowsDrafts) {
   if (d.kind === "stale-reference") return d;
   const keep = d.options.map((o, i) => ({ o, i })).filter(({ o }) => o.edit === null || allowsDrafts(o.edit.path));
@@ -124828,19 +124844,22 @@ async function analyze(input2) {
         drafts: passes.reduce((n, p) => n + p.drafts.length, 0),
         dropped: mergeCounts(...passes.map((p) => p.dropped), limited, result.dropped)
       },
-      causes
+      causes,
+      failed: failedChecks(passes, tier.conflicts.length)
     };
   } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
     return {
       proposals: [],
       omitted: 0,
-      notes: [`Analysis failed: ${err instanceof Error ? err.message : String(err)}`],
+      notes: [`Analysis failed: ${reason}`],
       usage: model.usage,
       conflicts: [],
       conflictsOmitted: 0,
       hierarchy: NO_HIERARCHY2,
       stats: empty,
-      causes: null
+      causes: null,
+      failed: { checks: 0, all: true, reason }
     };
   }
 }
@@ -124854,6 +124873,7 @@ function conflictsConclusion(s) {
   const blocking = s.hierarchy?.blockingTiers ?? [];
   if (blocking.length === 0) return null;
   const open3 = s.conflicts.filter((c) => c.status === "open" && blocking.includes(c.tier));
+  if (open3.length === 0 && s.failed?.all) return { conclusion: "neutral", title: "Not checked", summary: "The last run could not check this pull request, so conflicts may be missing. This does not block the merge." };
   if (open3.length === 0) return { conclusion: "success", title: "No blocking conflicts", summary: `No open conflict with a blocking tier (${blocking.map(oneLine5).join(", ")}).` };
   return {
     conclusion: "failure",
@@ -124954,7 +124974,8 @@ var StateSchema = external_exports.object({
   hierarchy: HierarchySchema.nullable(),
   configPath: external_exports.string(),
   omitted: external_exports.number().int().min(0),
-  notes: external_exports.array(external_exports.string())
+  notes: external_exports.array(external_exports.string()),
+  failed: external_exports.object({ checks: external_exports.number().int().min(0), all: external_exports.boolean(), reason: external_exports.string() }).nullish()
 });
 function conflictOptions(c) {
   return c.planChanged === null ? [c.makeItFit] : [c.makeItFit, c.planChanged];
@@ -125037,6 +125058,7 @@ var TODO_NOTE = "_The bot can't make this change. Make it in this PR, and the bo
 var MAX_QUOTE = 80;
 var MAX_NOTICES = 5;
 var MAX_TITLE_FILES = 3;
+var MAX_FAILURE = 200;
 function fenceFor(text2, info2 = "") {
   const longest = Math.max(0, ...[...text2.matchAll(/`+/g)].map((m) => m[0].length));
   const ticks = "`".repeat(Math.max(3, longest + 1));
@@ -125045,7 +125067,7 @@ function fenceFor(text2, info2 = "") {
 var inline2 = (text2) => text2.replace(/\s*[\r\n]+\s*/g, " ").replaceAll("<!--", "&lt;!--");
 var lineStart = (text2) => inline2(text2).replace(/^(\s*)(`{3,}|~{3,})/, "$1\\$2");
 var plural2 = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-var cut = (text2) => text2.length > MAX_QUOTE ? `${text2.slice(0, MAX_QUOTE)}\u2026` : text2;
+var cut = (text2, max = MAX_QUOTE) => text2.length > max ? `${text2.slice(0, max)}\u2026` : text2;
 var codeSpan = (text2) => {
   const t = inline2(text2);
   const ticks = "`".repeat(Math.max(1, ...[...t.matchAll(/`+/g)].map((m) => m[0].length + 1)));
@@ -125112,10 +125134,19 @@ function notices(s) {
   if (h && h.changedByPr.length > 0) {
     const lines = h.changedByPr.slice(0, MAX_NOTICES).map((c) => `**This PR changes a higher doc:** \`${inline2(c.path)}\`${c.section === "" ? "" : ` \xA7${inline2(c.section)}`} (${inline2(c.tier)}).`);
     if (h.changedByPr.length > MAX_NOTICES) lines.push(`\u2026and ${h.changedByPr.length - MAX_NOTICES} more.`);
-    out.push([...lines, "Docs below it were checked against the new text."].join("\n"), "");
+    if (!s.failed?.all) lines.push("Docs below it were checked against the new text.");
+    out.push(lines.join("\n"), "");
   }
   if (h?.configChanged) out.push("**The hierarchy config changes in this PR.** The new hierarchy applies once it is merged.", "");
   return out;
+}
+function failureLine(s, items) {
+  if (!s.failed) return [];
+  const { checks, all, reason } = s.failed;
+  const at = s.headSha.slice(0, 7);
+  const why = `(${codeSpan(cut(inline2(reason), MAX_FAILURE))})`;
+  const what = !all ? `**At ${at}, ${plural2(checks, "check")} got no usable answer from the model** ${why}, so something may be missing here.` : `**This PR was not checked at ${at}:** ${checks === 0 ? "the analysis failed" : "the model gave no usable answer"} ${why}.` + (items > 0 ? " The items below are from an earlier run." : "");
+  return [`${what} Push again or re-run the workflow to retry.`, ""];
 }
 function hierarchyLine(s) {
   const h = s.hierarchy;
@@ -125131,13 +125162,8 @@ function compose(s, ticks, hide2) {
   const open3 = s.conflicts.filter((c) => c.status === "open");
   const out = [STICKY_MARKER];
   if (pending.length === 0 && open3.length === 0) {
-    out.push(
-      "## Context Drift Guard: no open items",
-      "",
-      ...notices(s),
-      `Checked ${s.headSha.slice(0, 7)}. Nothing in this PR leaves the context out of date.`,
-      ""
-    );
+    out.push(`## Context Drift Guard: ${s.failed?.all ? "not checked" : "no open items"}`, "", ...notices(s), ...failureLine(s, 0));
+    if (!s.failed) out.push(`Checked ${s.headSha.slice(0, 7)}. Nothing in this PR leaves the context out of date.`, "");
   } else {
     const counts = [open3.length > 0 ? plural2(open3.length, "conflict") : null, pending.length > 0 ? plural2(pending.length, "proposal") : null];
     const files = new Set(pending.flatMap((p) => p.options.flatMap((o) => o.edits.map((e) => e.path)))).size;
@@ -125150,6 +125176,7 @@ function compose(s, ticks, hide2) {
       `## Context Drift Guard: ${counts.filter((c) => c !== null).join(", ")}`,
       "",
       ...notices(s),
+      ...failureLine(s, pending.length + open3.length),
       `This PR ${what.filter((w) => w !== null).join(" and ")}. Tick **Accept**, or **Apply** under the option you want, and the bot commits it to this branch. Where an item has options, the bot marks the one it recommends. ` + (open3.length > 0 ? "Tick **Not a conflict** and that conflict won't be raised again on this PR unless its quoted text changes. " : "") + "Tick **Reject** and it won't be proposed again on this PR. Or make your own change in this PR: the bot checks again after your next push.",
       ""
     );
@@ -125324,6 +125351,7 @@ function mergeState(previous, result, ctx) {
     conflictsOmitted: result.conflictsOmitted + Math.max(0, open3.length - ctx.maxConflicts),
     hierarchy: result.hierarchy,
     configPath: ctx.configPath,
+    failed: result.failed,
     omitted: result.omitted + Math.max(0, pending.length - ctx.maxProposals),
     notes: [...result.notes, ...ctx.extraNotes]
   };
@@ -125344,7 +125372,10 @@ ${note}`);
     const extraNotes = warnings.map((w) => `Config: ${w}`);
     const baseConfig = loadConfig(await d.repo.readFile(pull.baseSha, d.configPath)).config;
     if (pull.draft && config3.skipDrafts) return await skip("draft", "Skipped: draft pull request.");
-    if (d.model === null) return await skip("no-key", "No model key: set the api-key input.");
+    if (d.model === null) {
+      d.log.warning("Context Drift Guard: this PR was not checked. No model key: set the api-key input.");
+      return await skip("no-key", "No model key: set the api-key input.");
+    }
     const sticky = (await d.api.listComments(d.prNumber)).find((c) => c.userLogin === d.botLogin && c.body.includes(STICKY_MARKER));
     let previous = sticky ? decodeState(sticky.body) : null;
     const heads = /* @__PURE__ */ new Map();
@@ -125461,9 +125492,15 @@ ${note}`);
         if (inlineEligible(e, diffs) && await inPlace(e)) eligible.push({ id: c.id, edit: e, body: renderConflictSuggestion(c) });
       }
       if (eligible.length > 0) {
+        const byBody = async () => new Map((await d.api.listReviewComments(d.prNumber)).filter((c) => c.userLogin === d.botLogin).reverse().map((c) => [c.body, c.id]));
         try {
-          const ids = await d.api.createReview(d.prNumber, pull.headSha, eligible.map(({ edit: e, body }) => ({ path: e.path, startLine: e.startLine, line: e.endLine, body })));
-          const commentFor = new Map(eligible.map((x, i) => [x.id, ids[i]]));
+          let ids = await byBody();
+          const fresh = eligible.filter((x) => !ids.has(x.body));
+          if (fresh.length > 0) {
+            await d.api.createReview(d.prNumber, pull.headSha, fresh.map(({ edit: e, body }) => ({ path: e.path, startLine: e.startLine, line: e.endLine, body })));
+            ids = await byBody().catch(() => ids);
+          }
+          const commentFor = new Map(eligible.flatMap((x) => ids.has(x.body) ? [[x.id, ids.get(x.body)]] : []));
           state2 = {
             ...state2,
             proposals: state2.proposals.map((p) => commentFor.has(p.id) ? { ...p, inlineCommentId: commentFor.get(p.id) } : p),
@@ -125484,9 +125521,13 @@ ${note}`);
       const latest = (await d.api.listComments(d.prNumber)).find((c) => c.id === sticky.id);
       await d.api.updateComment(sticky.id, renderComment(state2, { ticks: parseTicks(latest?.body ?? sticky.body) }));
       outcome.posted = "updated";
-    } else if (state2.proposals.length > 0 || state2.conflicts.length > 0) {
+    } else if (state2.proposals.length > 0 || state2.conflicts.length > 0 || state2.failed?.all) {
       await d.api.createComment(d.prNumber, renderComment(state2));
       outcome.posted = "created";
+    }
+    if (result.failed) {
+      const { all, checks, reason } = result.failed;
+      d.log.warning(`Context Drift Guard: ${all ? "this PR was not checked" : `${checks} check(s) got no usable answer from the model`}. ${reason}`);
     }
     const count = (level) => pending.filter((p) => p.level === level).length;
     const u = result.usage;
@@ -125542,6 +125583,9 @@ function createPrApi(token, owner, repo, opts = {}) {
   const octokit = getOctokit(token, opts.fetch ? { request: { fetch: opts.fetch } } : {});
   const { rest } = octokit;
   return {
+    async login() {
+      return (await octokit.graphql("query { viewer { login } }")).viewer.login;
+    },
     async getPull(n) {
       const { data } = await rest.pulls.get({ owner, repo, pull_number: n });
       return {
@@ -125570,7 +125614,7 @@ function createPrApi(token, owner, repo, opts = {}) {
       await rest.issues.updateComment({ owner, repo, comment_id: id, body });
     },
     async createReview(n, commitSha, comments) {
-      const { data } = await rest.pulls.createReview({
+      await rest.pulls.createReview({
         owner,
         repo,
         pull_number: n,
@@ -125584,14 +125628,10 @@ function createPrApi(token, owner, repo, opts = {}) {
           body: c.body
         }))
       });
-      const created = await octokit.paginate(rest.pulls.listCommentsForReview, { owner, repo, pull_number: n, review_id: data.id, per_page: 100 });
-      const taken = /* @__PURE__ */ new Set();
-      return comments.map((c) => {
-        const hit = created.find((x) => !taken.has(x.id) && x.path === c.path && x.line === c.line);
-        if (!hit) throw new Error(`review comment on ${c.path}:${c.line} was not found after creating the review`);
-        taken.add(hit.id);
-        return hit.id;
-      });
+    },
+    async listReviewComments(n) {
+      const { data } = await rest.pulls.listReviewComments({ owner, repo, pull_number: n, sort: "created", direction: "desc", per_page: 100 });
+      return data.filter((c) => c.line != null).map((c) => ({ id: c.id, body: c.body, userLogin: c.user?.login ?? "" }));
     },
     async listReviewThreads(n) {
       const res = await octokit.graphql(THREADS, { owner, name: repo, number: n });
@@ -125669,8 +125709,14 @@ async function runApply(d) {
   const ignore = (why) => ({ ...out, ignored: why });
   try {
     const { event } = d;
-    if (event.commentAuthor !== d.botLogin || !event.commentBody.includes(STICKY_MARKER)) return ignore("not the drift-guard comment");
-    if (event.sender === d.botLogin || event.senderType === "Bot") return ignore("edited by a bot");
+    if (!event.commentBody.includes(STICKY_MARKER)) return ignore("not the drift-guard comment");
+    if (event.commentAuthor !== d.botLogin) {
+      d.log.warning(`Context Drift Guard: the comment is by ${oneLine6(event.commentAuthor)}, but this job's github-token belongs to ${d.botLogin}. Pass the same github-token to both jobs.`);
+      return ignore("not the drift-guard comment");
+    }
+    const before = event.previousBody === null ? null : parseTicks(event.previousBody);
+    const newTick = before !== null && [...parseTicks(event.commentBody)].some((key2) => !before.has(key2));
+    if (event.senderType === "Bot" || event.sender === d.botLogin && !newTick) return ignore("edited by a bot");
     if (!WRITERS.has(await d.api.role(event.sender))) return ignore("sender lacks write access");
     let pull = await d.api.getPull(event.prNumber);
     if (pull.isFork) return ignore("fork pull request");
@@ -125678,11 +125724,7 @@ async function runApply(d) {
     if (!live || live.userLogin !== d.botLogin || !live.body.includes(STICKY_MARKER)) return ignore("not the drift-guard comment");
     const state2 = decodeState(live.body);
     if (!state2) return ignore("no state");
-    const { chosen, ambiguous } = chooseTicks(
-      parseTicks(live.body),
-      parseTicks(event.commentBody),
-      event.previousBody === null ? null : parseTicks(event.previousBody)
-    );
+    const { chosen, ambiguous } = chooseTicks(parseTicks(live.body), parseTicks(event.commentBody), before);
     const notes = [];
     const next = /* @__PURE__ */ new Map();
     const nextConflict = /* @__PURE__ */ new Map();
@@ -125895,6 +125937,7 @@ async function main() {
     }
     const { owner, repo } = context2.repo;
     const api = createPrApi(getInput("github-token"), owner, repo);
+    const botLogin = () => api.login().catch(() => BOT_LOGIN);
     const configPath = getInput("config-path") || ".github/drift-guard.yml";
     const summary2 = { add: (markdown) => {
       summary.addRaw(markdown, true);
@@ -125937,7 +125980,7 @@ ${setup.problem}`);
         provider: setup.provider,
         prNumber: pullRequest.number,
         configPath,
-        botLogin: BOT_LOGIN,
+        botLogin: await botLogin(),
         now: /* @__PURE__ */ new Date(),
         summary: summary2,
         log
@@ -125954,7 +125997,7 @@ ${setup.problem}`);
     const outcome = await runApply({
       api,
       pushApi: pushToken ? createPrApi(pushToken, owner, repo) : api,
-      botLogin: BOT_LOGIN,
+      botLogin: await botLogin(),
       configPath,
       summary: summary2,
       log,

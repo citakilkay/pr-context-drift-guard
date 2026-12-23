@@ -1,4 +1,4 @@
-import { NotFastForwardError, type IssueComment, type PrApi, type PullInfo, type ReviewCommentInput, type ReviewThread, type Role } from '../src/action/github-api.ts';
+import { NotFastForwardError, type CheckRun, type IssueComment, type PrApi, type PullInfo, type ReviewComment, type ReviewCommentInput, type ReviewThread, type Role } from '../src/action/github-api.ts';
 
 /** An in-memory PrApi for the run tests: one pull request, its head files, comments, reviews and commits. */
 export class FakePrApi implements PrApi {
@@ -8,9 +8,15 @@ export class FakePrApi implements PrApi {
   comments: IssueComment[] = [];
   threads: ReviewThread[] = [];
   reviews: Array<{ commitSha: string; comments: ReviewCommentInput[] }> = [];
+  /** The inline comments on the pull request, newest first. */
+  reviewComments: ReviewComment[] = [];
+  /** The login this token's comments appear under. */
+  botLogin = 'github-actions[bot]';
   commits: Array<{ branch: string; parentSha: string; files: Array<{ path: string; text: string }>; message: string; sha: string }> = [];
   /** When set, createReview fails with an error carrying this HTTP status. */
   failReviewWith: number | null = null;
+  /** listReviewComments misses comments posted since the last call this many times, as a lagging read would. */
+  lagReviewComments = 0;
   /** commitFiles reports a moved branch this many times before it succeeds. */
   notFastForwardTimes = 0;
   /** When set, commitFiles fails with an error carrying this HTTP status. */
@@ -21,12 +27,17 @@ export class FakePrApi implements PrApi {
   readonly #roles: Record<string, Role>;
   #nextCommentId = 1000;
   #nextReviewCommentId = 5000;
+  #unseen = 0;
 
   constructor(init: { pull: PullInfo; files?: Record<string, string>; changed?: string[]; roles?: Record<string, Role> }) {
     this.pull = init.pull;
     this.files = new Map(Object.entries(init.files ?? {}));
     this.changed = init.changed ?? [];
     this.#roles = init.roles ?? {};
+  }
+
+  async login(): Promise<string> {
+    return this.botLogin;
   }
 
   async getPull(): Promise<PullInfo> {
@@ -43,7 +54,7 @@ export class FakePrApi implements PrApi {
 
   async createComment(_n: number, body: string): Promise<number> {
     const id = this.#nextCommentId++;
-    this.comments.push({ id, body, userLogin: 'github-actions[bot]' });
+    this.comments.push({ id, body, userLogin: this.botLogin });
     return id;
   }
 
@@ -53,10 +64,17 @@ export class FakePrApi implements PrApi {
     comment.body = body;
   }
 
-  async createReview(_n: number, commitSha: string, comments: ReviewCommentInput[]): Promise<number[]> {
+  async createReview(_n: number, commitSha: string, comments: ReviewCommentInput[]): Promise<void> {
     if (this.failReviewWith !== null) throw Object.assign(new Error(`HTTP ${this.failReviewWith}`), { status: this.failReviewWith });
     this.reviews.push({ commitSha, comments });
-    return comments.map(() => this.#nextReviewCommentId++);
+    for (const c of comments) this.reviewComments.unshift({ id: this.#nextReviewCommentId++, body: c.body, userLogin: this.botLogin });
+    this.#unseen = comments.length;
+  }
+
+  async listReviewComments(): Promise<ReviewComment[]> {
+    const hidden = this.#unseen > 0 && this.lagReviewComments-- > 0 ? this.#unseen : 0;
+    this.#unseen = 0;
+    return this.reviewComments.slice(hidden).map((c) => ({ ...c }));
   }
 
   async listReviewThreads(): Promise<ReviewThread[]> {
@@ -84,7 +102,7 @@ export class FakePrApi implements PrApi {
     return sha;
   }
 
-  async setCheckRun(headSha: string, run: { name: string; conclusion: 'success' | 'failure'; title: string; summary: string }): Promise<void> {
+  async setCheckRun(headSha: string, run: CheckRun): Promise<void> {
     if (this.failCheckRunsWith !== null) throw Object.assign(new Error(`HTTP ${this.failCheckRunsWith}`), { status: this.failCheckRunsWith });
     this.checkRuns.push({ headSha, ...run });
   }

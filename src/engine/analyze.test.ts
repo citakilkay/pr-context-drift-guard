@@ -59,6 +59,17 @@ it('notes answers dropped after a retry', async () => {
   expect(r.proposals).toEqual([]);
   expect(r.notes).toContain("1 model answer(s) didn't match the expected shape after a retry and were dropped.");
 });
+it('reports the checks that got no usable answer, and whether any got one', async () => {
+  const failing = (...purposes: string[]) => new FakeModel((req) => { if (purposes.includes(req.purpose)) throw new ModelError('api', '401 bad key'); return answer(req); });
+  expect((await run(SEED_BASE, SEED_HEAD, new FakeModel(answer))).failed).toBeNull();
+  expect((await run(SEED_BASE, SEED_HEAD, failing('verify', 'missing-find'))).failed).toEqual({ checks: 2, all: true, reason: '401 bad key' });
+  expect((await run(SEED_BASE, SEED_HEAD, failing('verify'))).failed).toEqual({ checks: 1, all: false, reason: '401 bad key' });   // missing-find answered
+  expect((await run(SEED_BASE, SEED_HEAD, failing('missing-find'))).failed).toEqual({ checks: 1, all: false, reason: '401 bad key' });
+  expect((await run(SEED_BASE, SEED_HEAD, new FakeModel(() => ({ junk: true })))).failed).toEqual({ checks: 2, all: true, reason: 'the answers did not match the expected format' });
+});
+it('counts a check the budget stopped as not failed', async () => {
+  expect((await run(SEED_BASE, SEED_HEAD, new FakeModel(answer), { limits: { maxModelCalls: 0 } })).failed).toBeNull();
+});
 it('drops a missing-context item that targets a workflow file', async () => {
   const model = new FakeModel((req) => (req.purpose === 'missing-find' ? { items: [{ what: 'deploy step', evidence: 'process.env.NEW_FLAG',
     places: [{ targetPath: '.github/workflows/ci.yml', targetHeading: '' }], recommended: null, why: null,
@@ -75,7 +86,7 @@ it('never throws: an unexpected error becomes a note', async () => {
   const repo = { readFile: fail, listFiles: fail, diff: fail, grepFiles: fail, commitDate: fail, changeSets: fail, lastCommitTouching: fail };
   const r = await analyze({ repo, baseSha: 'b', headSha: 'h', pr: { title: '', body: '' }, config: DEFAULT_CONFIG, baseConfig: DEFAULT_CONFIG,
     defaultModel: 'claude-sonnet-5-5', model: new FakeModel(answer), now: new Date() });
-  expect(r).toMatchObject({ proposals: [], notes: ['Analysis failed: boom'], causes: null, conflicts: [], conflictsOmitted: 0,
+  expect(r).toMatchObject({ proposals: [], notes: ['Analysis failed: boom'], causes: null, conflicts: [], conflictsOmitted: 0, failed: { checks: 0, all: true, reason: 'boom' },
     hierarchy: { source: 'none', tiers: [], changedByPr: [], configChanged: false, blockingTiers: [] } });
 });
 it('reports the causes it saw, including statements over the check limit', async () => {

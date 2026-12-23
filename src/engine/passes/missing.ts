@@ -174,6 +174,7 @@ export async function findMissingContext(args: MissingArgs): Promise<PassResult>
     failed(err, 1);
     return { drafts, dropped, errors };
   }
+  if (found.items.length === 0) drop('nothing-missing');
 
   // Places are checked as targets are: an invalid one is removed, and an item with none left drops for the first place's reason.
   // With several places, the recommended one must be valid and its why at most 40 words.

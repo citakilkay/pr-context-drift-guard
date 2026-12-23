@@ -18,10 +18,10 @@ inputs:
     description: The server's base URL, for openai-compatible only.
     required: false
   github-token:
-    description: Token for comments, reviews and reading files.
+    description: Token for comments, reviews and reading files. If you change it, pass the same token to both jobs.
     default: ${{ github.token }}
   push-token:
-    description: Optional personal access token or app token used only to commit accepted edits, so that other workflows run on that commit.
+    description: Optional personal access token or app token used only to commit accepted edits, so that other workflows run on that commit without waiting for approval.
     required: false
   config-path:
     description: Path of the config file.

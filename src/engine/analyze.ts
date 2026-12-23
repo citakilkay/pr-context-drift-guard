@@ -13,7 +13,7 @@ import { findMissingContext, unmentionedAdditions } from './passes/missing.ts';
 import { verifyCandidates, type PassResult } from './passes/verify.ts';
 import { coChangedDocs } from './shortlist/cochange.ts';
 import { buildShortlist, ownRanges } from './shortlist/shortlist.ts';
-import { DEFAULT_LIMITS, type AnalyzeInput, type AnalyzeResult, type Conflict, type Draft, type HierarchyReport } from './types.ts';
+import { DEFAULT_LIMITS, type AnalyzeInput, type AnalyzeResult, type Conflict, type Draft, type FailedChecks, type HierarchyReport } from './types.ts';
 
 const MAX_DOC_BYTES = 300_000;
 const MAX_DOCS = 2000;
@@ -42,6 +42,22 @@ const mergeCounts = (...all: Array<Record<string, number>>) => {
   for (const counts of all) for (const [k, v] of Object.entries(counts)) out[k] = (out[k] ?? 0) + v;
   return out;
 };
+
+/** The drop reasons of a check whose model call failed, or whose answer never matched the schema. */
+const FAILED = ['model-error', 'bad-output'];
+
+/**
+ * The checks that got no usable answer. An answered check always leaves a finding or another drop reason, so with none of those, none
+ * was answered.
+ */
+function failedChecks(passes: PassResult[], conflicts: number): FailedChecks | null {
+  const dropped = Object.entries(mergeCounts(...passes.map((p) => p.dropped)));
+  const count = (keep: (why: string) => boolean) => dropped.reduce((n, [why, k]) => n + (keep(why) ? k : 0), 0);
+  const checks = count((why) => FAILED.includes(why));
+  if (checks === 0) return null;
+  const answered = conflicts + passes.reduce((n, p) => n + p.drafts.length, 0) + count((why) => why !== 'budget' && !FAILED.includes(why));
+  return { checks, all: answered === 0, reason: passes.flatMap((p) => p.errors)[0] ?? 'the answers did not match the expected format' };
+}
 
 /**
  * A drift draft without the options that would reword or add to a doc whose tier allows no drafts (§3.5): there only reference
@@ -206,10 +222,11 @@ export async function analyze(input: AnalyzeInput): Promise<AnalyzeResult> {
         drafts: passes.reduce((n, p) => n + p.drafts.length, 0),
         dropped: mergeCounts(...passes.map((p) => p.dropped), limited, result.dropped),
       },
-      causes,
+      causes, failed: failedChecks(passes, tier.conflicts.length),
     };
   } catch (err) {
-    return { proposals: [], omitted: 0, notes: [`Analysis failed: ${err instanceof Error ? err.message : String(err)}`], usage: model.usage,
-      conflicts: [], conflictsOmitted: 0, hierarchy: NO_HIERARCHY, stats: empty, causes: null };
+    const reason = err instanceof Error ? err.message : String(err);
+    return { proposals: [], omitted: 0, notes: [`Analysis failed: ${reason}`], usage: model.usage,
+      conflicts: [], conflictsOmitted: 0, hierarchy: NO_HIERARCHY, stats: empty, causes: null, failed: { checks: 0, all: true, reason } };
   }
 }

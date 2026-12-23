@@ -3,6 +3,7 @@ import { getOctokit } from '@actions/github';
 export interface PullInfo { number: number; title: string; body: string; draft: boolean; baseSha: string; headSha: string; headRef: string; isFork: boolean }
 export interface IssueComment { id: number; body: string; userLogin: string }
 export interface ReviewCommentInput { path: string; startLine: number; line: number; body: string }
+export interface ReviewComment { id: number; body: string; userLogin: string }
 export interface ReviewThread { resolved: boolean; commentIds: number[] }
 export type Role = 'admin' | 'maintain' | 'write' | 'triage' | 'read' | 'none';
 
@@ -16,21 +17,27 @@ export class NotFastForwardError extends Error {
 
 /** The GitHub calls the Action makes, behind an interface so tests can use an in-memory fake. */
 export interface PrApi {
+  /** The login the token's comments appear under, such as `github-actions[bot]`. */
+  login(): Promise<string>;
   getPull(n: number): Promise<PullInfo>;
   changedFiles(n: number): Promise<string[]>;
   listComments(n: number): Promise<IssueComment[]>;
   createComment(n: number, body: string): Promise<number>;
   updateComment(id: number, body: string): Promise<void>;
-  /** Comment ids in input order; throws on HTTP errors. */
-  createReview(n: number, commitSha: string, comments: ReviewCommentInput[]): Promise<number[]>;
+  /** Posts one review with these inline comments; throws on HTTP errors. */
+  createReview(n: number, commitSha: string, comments: ReviewCommentInput[]): Promise<void>;
+  /** Of the pull request's 100 newest inline comments, those not outdated, newest first. */
+  listReviewComments(n: number): Promise<ReviewComment[]>;
   listReviewThreads(n: number): Promise<ReviewThread[]>;
   role(user: string): Promise<Role>;
   /** Null when missing, binary or not UTF-8. */
   readFile(path: string, ref: string): Promise<string | null>;
   commitFiles(branch: string, parentSha: string, files: Array<{ path: string; text: string }>, message: string): Promise<string>;
   /** A completed check run on `headSha` (§5.4); throws on HTTP errors, such as 403 without the checks: write permission. */
-  setCheckRun(headSha: string, run: { name: string; conclusion: 'success' | 'failure'; title: string; summary: string }): Promise<void>;
+  setCheckRun(headSha: string, run: CheckRun): Promise<void>;
 }
+/** `neutral` passes a required check without claiming success. */
+export interface CheckRun { name: string; conclusion: 'success' | 'failure' | 'neutral'; title: string; summary: string }
 
 const ROLES = new Set<Role>(['admin', 'maintain', 'write', 'triage', 'read', 'none']);
 const statusOf = (err: unknown) => (err as { status?: unknown } | null)?.status;
@@ -55,6 +62,9 @@ export function createPrApi(token: string, owner: string, repo: string, opts: { 
   const octokit = getOctokit(token, opts.fetch ? { request: { fetch: opts.fetch } } : {});
   const { rest } = octokit;
   return {
+    async login() {
+      return (await octokit.graphql<{ viewer: { login: string } }>('query { viewer { login } }')).viewer.login;
+    },
     async getPull(n) {
       const { data } = await rest.pulls.get({ owner, repo, pull_number: n });
       return {
@@ -77,21 +87,18 @@ export function createPrApi(token: string, owner: string, repo: string, opts: { 
       await rest.issues.updateComment({ owner, repo, comment_id: id, body });
     },
     async createReview(n, commitSha, comments) {
-      const { data } = await rest.pulls.createReview({
+      await rest.pulls.createReview({
         owner, repo, pull_number: n, commit_id: commitSha, event: 'COMMENT',
         comments: comments.map((c) => ({
           path: c.path, line: c.line, side: 'RIGHT' as const,
           ...(c.startLine < c.line ? { start_line: c.startLine, start_side: 'RIGHT' as const } : {}), body: c.body,
         })),
       });
-      const created = await octokit.paginate(rest.pulls.listCommentsForReview, { owner, repo, pull_number: n, review_id: data.id, per_page: 100 });
-      const taken = new Set<number>();
-      return comments.map((c) => {
-        const hit = created.find((x) => !taken.has(x.id) && x.path === c.path && x.line === c.line);
-        if (!hit) throw new Error(`review comment on ${c.path}:${c.line} was not found after creating the review`);
-        taken.add(hit.id);
-        return hit.id;
-      });
+    },
+    async listReviewComments(n) {
+      const { data } = await rest.pulls.listReviewComments({ owner, repo, pull_number: n, sort: 'created', direction: 'desc', per_page: 100 });
+      // An outdated comment has no line any more, and its suggestion can't be committed.
+      return data.filter((c) => c.line != null).map((c) => ({ id: c.id, body: c.body, userLogin: c.user?.login ?? '' }));
     },
     async listReviewThreads(n) {
       const res = await octokit.graphql<ThreadsQuery>(THREADS, { owner, name: repo, number: n });

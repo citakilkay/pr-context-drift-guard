@@ -33,7 +33,7 @@ it('raises ModelError kinds for refusal, max_tokens, invalid JSON and API errors
   await expect(run(message([], 'refusal'))).rejects.toMatchObject({ kind: 'refusal' });
   await expect(run(message([{ type: 'text', text: '{"holds":' }], 'max_tokens'))).rejects.toMatchObject({ kind: 'truncated' });
   await expect(run(message([{ type: 'text', text: 'not json' }]))).rejects.toMatchObject({ kind: 'parse' });
-  await expect(run({ type: 'error', error: { type: 'api_error', message: 'boom' } }, 500)).rejects.toMatchObject({ kind: 'api' });
+  await expect(run({ type: 'error', error: { type: 'api_error', message: 'boom' } }, 500)).rejects.toMatchObject({ kind: 'api', message: '500 boom' });
 });
 it('carries the billed usage on an answer it cannot use', async () => {
   const run = (reply: object) => createAnthropicClient({ apiKey: 'k', maxRetries: 0, fetch: fakeFetch(reply) }).complete(REQ);

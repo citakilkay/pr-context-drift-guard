@@ -3,6 +3,14 @@ import type { ModelClient, ModelRequest, ModelResponse } from '../types.ts';
 import { withoutEnv } from './env.ts';
 import { ModelError } from './errors.ts';
 
+/** "401 invalid x-api-key": the status and the API's own sentence. The SDK's message holds the whole JSON body, which people see on the PR. */
+function errorText(err: unknown): string {
+  const { status, error } = (err ?? {}) as { status?: number; error?: { error?: { message?: unknown } } };
+  const message = error?.error?.message;
+  if (status !== undefined && typeof message === 'string') return `${status} ${message}`;
+  return err instanceof Error ? err.message : String(err);
+}
+
 /**
  * A ModelClient over the Anthropic Messages API: a cached system prompt and JSON output through output_config.
  * temperature and thinking are never sent (current models reject temperature; thinking is adaptive by default).
@@ -25,7 +33,7 @@ export function createAnthropicClient(opts: { apiKey: string; fetch?: typeof fet
           output_config: { format: { type: 'json_schema', schema: req.schema }, effort: req.effort },
         });
       } catch (err) {
-        throw new ModelError('api', err instanceof Error ? err.message : String(err));
+        throw new ModelError('api', errorText(err));
       }
       const u = message.usage;
       const usage = { inputTokens: u.input_tokens, outputTokens: u.output_tokens, cacheReadTokens: u.cache_read_input_tokens ?? 0, cacheWriteTokens: u.cache_creation_input_tokens ?? 0 };

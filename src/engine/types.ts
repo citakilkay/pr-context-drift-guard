@@ -81,6 +81,11 @@ export interface AnalyzeInput {
   /** Conflicts dismissed on this PR (Not a conflict): left out before the cap, so they never hide one still open (§4.4). */
   dismissedIds?: ReadonlySet<string>; limits?: Partial<Limits>;
 }
+/**
+ * What a run couldn't check: how many checks got no usable answer from the model, whether none got one, and the first reason. An analysis
+ * that failed before any check has `checks: 0`.
+ */
+export interface FailedChecks { checks: number; all: boolean; reason: string }
 /** The hierarchy a run used (§3.5): where it came from, its tiers, the PR's changes to its docs, and which tiers block (config only). */
 export interface HierarchyReport {
   source: 'config' | 'inferred' | 'none'; tiers: string[];
@@ -93,4 +98,6 @@ export interface AnalyzeResult {
   stats: { candidates: number; checked: number; drafts: number; dropped: Record<string, number> };
   /** Every cause this run saw, checked or not, sorted; null when the analysis failed. A later run resolves an item whose cause is gone (§5.3). */
   causes: string[] | null;
+  /** Null when every check got an answer. A run that failed must never read as a clean one. */
+  failed: FailedChecks | null;
 }

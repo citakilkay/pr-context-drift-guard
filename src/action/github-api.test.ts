@@ -14,18 +14,28 @@ function fakeGitHub(routes: Route[]) {
   return { fetch, calls };
 }
 
-it('creates a review on the right side, with start_line only for ranges, and returns ids in input order', async () => {
-  const gh = fakeGitHub([
-    ['POST', /\/pulls\/7\/reviews$/, 200, { id: 99 }],
-    ['GET', /\/pulls\/7\/reviews\/99\/comments/, 200, [{ id: 501, path: 'a.md', line: 3 }, { id: 502, path: 'b.md', line: 9 }]],
-  ]);
+it('names the login its token posts under', async () => {
+  const gh = fakeGitHub([['POST', /\/graphql$/, 200, { data: { viewer: { login: 'my-app[bot]' } } }]]);
+  expect(await createPrApi('t', 'o', 'r', { fetch: gh.fetch }).login()).toBe('my-app[bot]');
+});
+it('creates a review on the right side, with start_line only for ranges', async () => {
+  const gh = fakeGitHub([['POST', /\/pulls\/7\/reviews$/, 200, { id: 99 }]]);
   const api = createPrApi('t', 'o', 'r', { fetch: gh.fetch });
-  const ids = await api.createReview(7, 'h1', [{ path: 'b.md', startLine: 7, line: 9, body: 'x' }, { path: 'a.md', startLine: 3, line: 3, body: 'y' }]);
-  expect(ids).toEqual([502, 501]);
+  await api.createReview(7, 'h1', [{ path: 'b.md', startLine: 7, line: 9, body: 'x' }, { path: 'a.md', startLine: 3, line: 3, body: 'y' }]);
   const sent = gh.calls[0]!.body;
   expect(sent).toMatchObject({ commit_id: 'h1', event: 'COMMENT' });
   expect(sent.comments[0]).toEqual({ path: 'b.md', line: 9, side: 'RIGHT', start_line: 7, start_side: 'RIGHT', body: 'x' });
   expect(sent.comments[1]).toEqual({ path: 'a.md', line: 3, side: 'RIGHT', body: 'y' });
+});
+it('lists the newest inline comments of the pull request, without the outdated ones', async () => {
+  // As GitHub sends them (seen 2026-12-23): an outdated comment's line is null.
+  const gh = fakeGitHub([['GET', /\/pulls\/7\/comments\?/, 200, [
+    { id: 502, path: 'b.md', line: 9, original_line: 9, pull_request_review_id: 99, body: 'x', user: { login: 'github-actions[bot]' } },
+    { id: 501, path: 'a.md', line: null, original_line: 3, pull_request_review_id: 98, body: 'y', user: { login: 'github-actions[bot]' } },
+    { id: 500, path: 'a.md', line: 4, original_line: 4, pull_request_review_id: 97, body: 'z', user: null }]]]);
+  expect(await createPrApi('t', 'o', 'r', { fetch: gh.fetch }).listReviewComments(7)).toEqual([
+    { id: 502, body: 'x', userLogin: 'github-actions[bot]' }, { id: 500, body: 'z', userLogin: '' }]);
+  expect(gh.calls[0]!.url).toMatch(/sort=created&direction=desc&per_page=100$/);
 });
 it('maps role_name and treats a missing collaborator as none', async () => {
   const gh = fakeGitHub([['GET', /collaborators\/alice\/permission/, 200, { permission: 'write', role_name: 'maintain' }]]);

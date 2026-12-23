@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { FakePrApi } from '../../test-support/fake-github.ts';
 import { optionId, type Edit } from '../engine/index.ts';
-import { runApply, type CommentEvent } from './apply-run.ts';
+import { runApply, type ApplyRunDeps, type CommentEvent } from './apply-run.ts';
 import { renderComment } from './render.ts';
 import { CHECK_NAME } from './check.ts';
 import { decodeState, type State, type StoredConflict, type StoredProposal } from './state.ts';
@@ -45,8 +45,8 @@ function setup(proposals: StoredProposal[], ticks: Tick[], files: Record<string,
   api.comments.push({ id: 1000, userLogin: 'github-actions[bot]', body: ticked(ticks) });
   const commentBody = ticked(event.ticks ?? ticks);
   const previousBody = event.previous === null ? null : ticked(event.previous ?? []);
-  const run = (p: Partial<CommentEvent> = {}, pushApi: FakePrApi = api) => runApply({ api, pushApi, botLogin: 'github-actions[bot]',
-    configPath: '.github/drift-guard.yml', summary: summary(), log,
+  const run = (p: Partial<CommentEvent> = {}, pushApi: FakePrApi = api, over: Partial<ApplyRunDeps> = {}) => runApply({ api, pushApi, botLogin: 'github-actions[bot]',
+    configPath: '.github/drift-guard.yml', summary: summary(), log, ...over,
     event: { prNumber: 7, commentId: 1000, commentBody, previousBody, commentAuthor: 'github-actions[bot]', sender: 'owner', senderType: 'User', ...p } });
   return { api, run };
 }
@@ -72,6 +72,20 @@ it('ignores comments that are not ours, the bot itself, and users without write 
   expect((await run({ sender: 'github-actions[bot]', senderType: 'Bot' })).ignored).toBe('edited by a bot');
   expect((await run({ sender: 'guest' })).ignored).toBe('sender lacks write access');
   expect(api.commits).toEqual([]);
+});
+it('counts a new tick by the person whose token the bot posts with, and ignores its own updates under that login', async () => {
+  const { api, run } = setup([A], [accept(A)]);
+  api.comments[0]!.userLogin = 'owner';
+  const asOwner = (p: Partial<CommentEvent> = {}) => run({ commentAuthor: 'owner', ...p }, undefined, { botLogin: 'owner' });
+  expect((await asOwner({ previousBody: api.comments[0]!.body })).ignored).toBe('edited by a bot');   // no new tick
+  expect((await asOwner({ previousBody: null })).ignored).toBe('edited by a bot');
+  expect((await asOwner()).applied).toEqual([A.id]);
+});
+it('says when the comment was posted with another github-token than this job has', async () => {
+  const warnings: string[] = [];
+  const { run } = setup([A], [accept(A)]);
+  await run({ commentAuthor: 'my-app[bot]' }, undefined, { log: { info() {}, warning: (m) => { warnings.push(m); } } });
+  expect(warnings).toEqual(["Context Drift Guard: the comment is by my-app[bot], but this job's github-token belongs to github-actions[bot]. Pass the same github-token to both jobs."]);
 });
 it('applies moved text and marks vanished text outdated', async () => {
   const { api, run } = setup([A, B], [accept(A), accept(B)],

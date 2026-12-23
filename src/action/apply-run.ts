@@ -37,8 +37,15 @@ export async function runApply(d: ApplyRunDeps): Promise<ApplyOutcome> {
   const ignore = (why: string): ApplyOutcome => ({ ...out, ignored: why });
   try {
     const { event } = d;
-    if (event.commentAuthor !== d.botLogin || !event.commentBody.includes(STICKY_MARKER)) return ignore('not the drift-guard comment');
-    if (event.sender === d.botLogin || event.senderType === 'Bot') return ignore('edited by a bot');
+    if (!event.commentBody.includes(STICKY_MARKER)) return ignore('not the drift-guard comment');
+    if (event.commentAuthor !== d.botLogin) {
+      d.log.warning(`Context Drift Guard: the comment is by ${oneLine(event.commentAuthor)}, but this job's github-token belongs to ${d.botLogin}. Pass the same github-token to both jobs.`);
+      return ignore('not the drift-guard comment');
+    }
+    // The bot's own updates never add a tick. With a personal github-token its owner is the bot too, and their new tick counts.
+    const before = event.previousBody === null ? null : parseTicks(event.previousBody);
+    const newTick = before !== null && [...parseTicks(event.commentBody)].some((key) => !before.has(key));
+    if (event.senderType === 'Bot' || (event.sender === d.botLogin && !newTick)) return ignore('edited by a bot');
     if (!WRITERS.has(await d.api.role(event.sender))) return ignore('sender lacks write access');
     let pull = await d.api.getPull(event.prNumber);
     if (pull.isFork) return ignore('fork pull request');
@@ -50,8 +57,7 @@ export async function runApply(d: ApplyRunDeps): Promise<ApplyOutcome> {
     if (!state) return ignore('no state');
 
     // Only pending checklist items in the bot's own state are acted on, and only on an option they hold that has edits.
-    const { chosen, ambiguous } = chooseTicks(parseTicks(live.body), parseTicks(event.commentBody),
-      event.previousBody === null ? null : parseTicks(event.previousBody));
+    const { chosen, ambiguous } = chooseTicks(parseTicks(live.body), parseTicks(event.commentBody), before);
     const notes: string[] = [];
     const next = new Map<string, { status: Status; appliedSha?: string; appliedOption?: string }>();
     const nextConflict = new Map<string, { status: ConflictStatus; appliedSha?: string; appliedOption?: string }>();
@@ -177,7 +183,8 @@ export async function runApply(d: ApplyRunDeps): Promise<ApplyOutcome> {
         return change ? { ...c, status: change.status, appliedSha: change.appliedSha ?? c.appliedSha, appliedOption: change.appliedOption ?? c.appliedOption } : c;
       }),
     };
-    // Commits pushed with the built-in token start no analyze run, so the check is set here on the head as it is now (§5.4, §6.3).
+    // GitHub holds the runs of a commit made with the built-in token until a person approves them, so the check is set here on the head as
+    // it is now (§5.4, §6.3).
     const checkNote = await setConflictsCheck(d.api, out.commitSha ?? pull.headSha, changed, d.log);
     if (checkNote !== null) notes.push(checkNote);
     const newState: State = { ...changed, notes: [...new Set([...state.notes, ...notes])] };

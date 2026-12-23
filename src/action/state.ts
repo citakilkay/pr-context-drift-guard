@@ -1,6 +1,6 @@
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import { z } from 'zod';
-import type { AnalyzeResult, Conflict, Option, Proposal } from '../engine/index.ts';
+import type { AnalyzeResult, Conflict, FailedChecks, Option, Proposal } from '../engine/index.ts';
 
 export type Status = 'pending' | 'applied' | 'rejected' | 'outdated' | 'resolved';
 export interface StoredProposal extends Proposal {
@@ -13,10 +13,13 @@ export interface StoredConflict extends Conflict {
   status: ConflictStatus; raisedSha: string; inlineCommentId: number | null;
   appliedSha: string | null; appliedOption: string | null; resolvedSha: string | null;
 }
-/** `hierarchy` is the one the last analyze run used; `configPath` names the config for the comment's hierarchy line. */
+/**
+ * `hierarchy` is the one the last analyze run used; `configPath` names the config for the comment's hierarchy line. `failed` is what that
+ * run couldn't check; comments from v1.0.1 and earlier don't have it.
+ */
 export interface State {
   v: 3; headSha: string; proposals: StoredProposal[]; conflicts: StoredConflict[]; conflictsOmitted: number;
-  hierarchy: AnalyzeResult['hierarchy'] | null; configPath: string; omitted: number; notes: string[];
+  hierarchy: AnalyzeResult['hierarchy'] | null; configPath: string; omitted: number; notes: string[]; failed?: FailedChecks | null;
 }
 export const STICKY_MARKER = '<!-- drift-guard:sticky -->';
 
@@ -51,6 +54,7 @@ const HierarchySchema = z.object({
 const StateSchema = z.object({
   v: z.literal(3), headSha: z.string(), proposals: z.array(StoredSchema), conflicts: z.array(ConflictSchema), conflictsOmitted: z.number().int().min(0),
   hierarchy: HierarchySchema.nullable(), configPath: z.string(), omitted: z.number().int().min(0), notes: z.array(z.string()),
+  failed: z.object({ checks: z.number().int().min(0), all: z.boolean(), reason: z.string() }).nullish(),
 });
 
 /** A conflict's options in their lettered order (§4.4): "Make it fit" (A), then "The plan changed" (B) where the tier allows it. */

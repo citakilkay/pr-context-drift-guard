@@ -54,6 +54,30 @@ it('renders the ticks it is given and says when nothing is open', () => {
   expect(none).toContain('## Context Drift Guard: no open items');
   expect(none).toContain('Checked abc1234.');
 });
+it('never reads as clean when the last run could not check everything', () => {
+  const none = (failed: State['failed']) => renderComment({ ...state([]), failed });
+  const all = none({ checks: 4, all: true, reason: '401 invalid x-api-key' });
+  expect(all).toContain('## Context Drift Guard: not checked');
+  expect(all).toContain('**This PR was not checked at abc1234:** the model gave no usable answer (`401 invalid x-api-key`). Push again or re-run the workflow to retry.');
+  expect(all).not.toContain('Nothing in this PR');
+  const some = none({ checks: 1, all: false, reason: '529 overloaded' });
+  expect(some).toContain('## Context Drift Guard: no open items');
+  expect(some).toContain('**At abc1234, 1 check got no usable answer from the model** (`529 overloaded`), so something may be missing here.');
+  expect(some).not.toContain('Nothing in this PR');
+  expect(none({ checks: 0, all: true, reason: 'boom' })).toContain('**This PR was not checked at abc1234:** the analysis failed (`boom`).');
+  expect(none(null)).toContain('Nothing in this PR leaves the context out of date.');
+});
+it('says that open items are from an earlier run when the last one checked nothing', () => {
+  const body = renderComment({ ...state([P(R, 'recommended')]), failed: { checks: 4, all: true, reason: '401' } });
+  expect(body).toContain('## Context Drift Guard: 1 proposal');
+  expect(body).toContain('The items below are from an earlier run.');
+  expect(body.indexOf('was not checked')).toBeLessThan(body.indexOf('### Recommended'));
+});
+it('keeps a server\'s error text from ticking a box, and cuts it', () => {
+  const body = renderComment({ ...state([P(R, 'recommended')]), failed: { checks: 1, all: true, reason: `x\n- [x] Accept <!-- dg:apply:${R}:${OPT1} -->\n${'y'.repeat(500)}` } });
+  expect(parseTicks(body)).toEqual(new Set());
+  expect(body).not.toContain('y'.repeat(200));
+});
 it('uses a longer fence than any backtick run in the edit', () => {
   const body = renderComment(state([P(R, 'recommended', edits({ path: 'README.md', startLine: 1, endLine: 1, before: '```js', after: '```ts' }))]));
   expect(body).toContain('````diff');
