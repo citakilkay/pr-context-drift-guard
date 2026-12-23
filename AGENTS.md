@@ -23,7 +23,7 @@ npm run smoke                                                 # run dist/index.j
 npm run eval                                                  # offline replay evaluation CLI (prints usage)
 ```
 
-Full CI check:
+The full CI check:
 
 ```bash
 npm run typecheck && npm test && npm run build && git diff --exit-code -- dist/ && npm run smoke

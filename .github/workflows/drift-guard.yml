@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: citakilkay/pr-context-drift-guard@v1
+      - uses: ./
         with:
           provider: anthropic # anthropic | openai | gemini | deepseek | openai-compatible
           api-key: ${{ secrets.MODEL_API_KEY }}

@@ -20,9 +20,9 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc -p .",
-    "eval": "node src/eval/cli.ts",
-    "build": "node scripts/build.mjs",
-    "smoke": "node scripts/smoke.mjs"
+    "eval:replay": "node src/eval/cli.ts",
+    "bundle": "node scripts/build.mjs",
+    "smoke:dist": "node scripts/smoke.mjs"
   },
   "dependencies": {
     "@actions/core": "^3.0.1",
