@@ -19,7 +19,7 @@ npm test                                                      # full vitest suit
 npx vitest run src/engine/assemble.test.ts                    # single test file
 npx vitest run src/engine/assemble.test.ts -t "groups drafts" # filter by test name
 npm run build                                                 # bundle src/action/entry.ts -> dist/index.js, dist/licenses.txt
-npm run smoke                                                 # run dist/index.js with synthetic GitHub events
+npm run smoke:dist                                            # run dist/index.js with synthetic GitHub events
 npm run eval                                                  # offline replay evaluation CLI (prints usage)
 ```
 
